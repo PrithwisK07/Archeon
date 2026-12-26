@@ -157,7 +157,11 @@ export function addJoinTable(ir: CanonicalIR, rel: Relation): string | null {
   ir.entities.push(join);
 
   [left, right].forEach((side, i) => {
-    const constraint = `${name}.${i === 0 ? 'left' : 'right'}`;
+    // A renamed table keeps its constraint IDs, so this name may already be in use.
+    const constraint = uniqueName(
+      `${name}.${i === 0 ? 'left' : 'right'}`,
+      ir.relations.flatMap((r) => (r.constraint ? [r.constraint] : []))
+    );
     for (const column of primaryKeyOf(side)) {
       const prefix = i === 1 && left === right ? 'related_' : '';
       const fk = uniqueName(

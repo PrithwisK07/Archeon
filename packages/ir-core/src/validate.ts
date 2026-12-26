@@ -169,6 +169,16 @@ function validateRelations(ir: CanonicalIR, add: Add) {
     }
   }
 
+  const tablesOf = new Map<string, string>();
+  for (const rel of ir.relations) {
+    const tables = `${rel.sourceEntity} → ${rel.targetEntity}`;
+    const first = tablesOf.get(rel.constraint ?? '');
+    if (rel.constraint && first && first !== tables) {
+      add(`fk:${rel.constraint}:mixed`, `The relations ${first} and ${tables} share an ID. Remove one and add it again.`);
+    }
+    if (rel.constraint) tablesOf.set(rel.constraint, tables);
+  }
+
   const byColumns = new Map<string, ForeignKey>();
   for (const fk of foreignKeysOf(ir)) {
     const parent = findEntity(ir, fk.parent);

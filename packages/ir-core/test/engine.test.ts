@@ -108,6 +108,13 @@ describe('relations the AI leaves incomplete', () => {
     expect(validateIR(ir)).toEqual([]);
   });
 
+  // Regression: the second join table reused the constraint IDs of the first, renamed one.
+  it('keeps links apart after a join table is renamed and another is added', () => {
+    const many = { action: 'ADD_RELATION', payload: { sourceEntity: 'A', targetEntity: 'B', type: 'MANY_TO_MANY' } };
+    const { ir } = apply(apply(schema([table('A', id()), table('B', id())]), many).ir, { action: 'UPDATE_ENTITY', targetEntity: 'AB', payload: { name: 'Link' } }, many);
+    expect(foreignKeysOf(ir).map((k) => `${k.child}.${k.childColumns}`)).toEqual(['Link.a_id', 'Link.b_id', 'AB.a_id', 'AB.b_id']);
+  });
+
   it('supports a table that links to itself, once or many times', () => {
     const ir = schema([table('Person', id())]);
     const tree = apply(ir, { action: 'ADD_RELATION', payload: { sourceEntity: 'Person', targetEntity: 'Person', type: 'ONE_TO_MANY' } }).ir;
