@@ -2,14 +2,12 @@
   "name": "@zero-dollar/compiler",
   "version": "1.0.0",
   "private": true,
-  "main": "./src/index.ts",
-  "types": "./src/index.ts",
+  "main": "./src/shadowGraph.ts",
+  "types": "./src/shadowGraph.ts",
   "scripts": {
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "ts-morph": "^21.0.1",
-    "comlink": "^4.4.1",
     "@zero-dollar/ir-core": "workspace:*"
   },
   "devDependencies": {

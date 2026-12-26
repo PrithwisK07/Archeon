@@ -1,25 +1,21 @@
 import { StateCreator } from 'zustand';
 import type { CanonicalIR, MasterAction } from '@zero-dollar/ir-core';
-import { ShadowGraph } from '@zero-dollar/compiler/src/shadowGraph';
-import { db } from '../../lib/db';
+import { ShadowGraph } from '@zero-dollar/compiler';
 import { ReactFlowAdapter } from '../../lib/reactFlowAdapter';
 import { SeedEngine } from '../../lib/seedEngine';
 import { StoreState, HistorySlice } from '../types';
-import { DEFAULT_IR, normalizeNotes, syncUINodes, normalizeAIRelations, persistToDB } from '../utils';
+import { DEFAULT_IR, normalizeNotes, syncUINodes, normalizeAIRelations } from '../utils';
 
 export const createHistorySlice: StateCreator<StoreState, [], [], HistorySlice> = (set, get) => ({
-  projectId: null,
   projectName: 'untitled-workspace',
   past: [],
   present: DEFAULT_IR,
   future: [],
   syncStatus: 'synced',
-  isDirty: false,
 
   setSyncStatus: (status) => set({ syncStatus: status }),
-  markClean: () => set({ isDirty: false, syncStatus: 'synced' }),
 
-  loadProjectState: (ir, chatHistory, repoUrl, name) => {
+  loadProjectState: ({ ir, chatHistory, customFiles, repoUrl, name }) => {
     const safeNotes = normalizeNotes(ir?.notes);
     const safeIR: CanonicalIR = JSON.parse(
       JSON.stringify({
@@ -60,47 +56,22 @@ export const createHistorySlice: StateCreator<StoreState, [], [], HistorySlice> 
       notes: safeNotes,
       past: [],
       future: [],
-      isDirty: false,
       syncStatus: 'synced',
       chatHistory: chatHistory || [],
+      customFiles: customFiles || {},
       exportedRepoUrl: repoUrl || null,
       projectName: name || 'untitled-workspace',
       inspectorTarget: null,
       activeRoutineId: null,
       activeTableName: null,
       isApiPlaygroundOpen: false,
+      isCopilotOpen: false,
+      toastMessage: null,
     });
   },
 
-  initializeProject: async (projectId: string) => {
-    try {
-      const localData = await db.projects.get(projectId);
-      const safeNotes = normalizeNotes(localData?.canonical_ir?.notes);
-      const ir: CanonicalIR = {
-        ...(localData ? localData.canonical_ir : DEFAULT_IR),
-        customSql: localData?.canonical_ir?.customSql || [],
-        notes: safeNotes as any,
-      };
-      set({
-        projectId,
-        projectName: 'untitled-workspace',
-        present: ir,
-        past: [],
-        future: [],
-        notes: safeNotes,
-        nodes: syncUINodes(ir, []),
-        chatHistory: [],
-        isDirty: false,
-        syncStatus: 'synced',
-        exportedRepoUrl: null,
-      });
-    } catch (error) {
-      console.error('Failed to load local project DB:', error);
-    }
-  },
-
   applyAIPatch: (newIR: CanonicalIR) => {
-    const { present, projectId, past, nodes } = get();
+    const { present, past, nodes } = get();
     const safeNotes = normalizeNotes(newIR.notes ?? present.notes);
     
     const normalizedIR = normalizeAIRelations({
@@ -115,14 +86,11 @@ export const createHistorySlice: StateCreator<StoreState, [], [], HistorySlice> 
       notes: safeNotes,
       future: [],
       nodes: syncUINodes(normalizedIR, nodes),
-      isDirty: true,
-      syncStatus: 'syncing',
     });
-    if (projectId) persistToDB(projectId, normalizedIR);
   },
 
   undo: () => {
-    const { past, present, future, projectId, nodes, showToast } = get();
+    const { past, present, future, nodes, showToast } = get();
     if (past.length === 0) return showToast('Nothing to undo');
     const previous = past[past.length - 1];
     set({
@@ -131,14 +99,11 @@ export const createHistorySlice: StateCreator<StoreState, [], [], HistorySlice> 
       notes: normalizeNotes(previous.notes),
       future: [present, ...future],
       nodes: syncUINodes(previous, nodes),
-      isDirty: true,
-      syncStatus: 'syncing',
     });
-    if (projectId) persistToDB(projectId, previous);
   },
 
   redo: () => {
-    const { past, present, future, projectId, nodes, showToast } = get();
+    const { past, present, future, nodes, showToast } = get();
     if (future.length === 0) return showToast('Nothing to redo');
     const next = future[0];
     set({
@@ -147,10 +112,7 @@ export const createHistorySlice: StateCreator<StoreState, [], [], HistorySlice> 
       notes: normalizeNotes(next.notes),
       future: future.slice(1),
       nodes: syncUINodes(next, nodes),
-      isDirty: true,
-      syncStatus: 'syncing',
     });
-    if (projectId) persistToDB(projectId, next);
   },
 
   dispatchManualAction: (command) => {

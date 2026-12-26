@@ -2,11 +2,11 @@ import { StateCreator } from 'zustand';
 import type { CanonicalIR } from '@zero-dollar/ir-core';
 import { SeedEngine } from '../../lib/seedEngine';
 import { StoreState, DataEngineSlice } from '../types';
-import { syncUINodes, persistToDB } from '../utils';
+import { syncUINodes } from '../utils';
 
 export const createDataEngineSlice: StateCreator<StoreState, [], [], DataEngineSlice> = (set, get) => ({
   setEntitySeedData: (entityName, rows) => {
-    const { present, projectId, nodes } = get();
+    const { present, nodes } = get();
     const newIR: CanonicalIR = {
       ...present,
       entities: present.entities.map((ent) =>
@@ -16,10 +16,7 @@ export const createDataEngineSlice: StateCreator<StoreState, [], [], DataEngineS
     set({
       present: newIR,
       nodes: syncUINodes(newIR, nodes),
-      isDirty: true,
-      syncStatus: 'syncing',
     });
-    if (projectId) persistToDB(projectId, newIR);
   },
 
   seedTableData: (entityName, count = 5) => {
@@ -40,16 +37,13 @@ export const createDataEngineSlice: StateCreator<StoreState, [], [], DataEngineS
   },
 
   updateTableRow: (entityName, rowIndex, fieldName, value) => {
-    const { present, projectId, nodes, showToast } = get();
+    const { present, nodes, showToast } = get();
     try {
       const newIR = SeedEngine.updateCellWithIntegrity(present, entityName, rowIndex, fieldName, value);
       set({
         present: newIR,
         nodes: syncUINodes(newIR, nodes),
-        isDirty: true,
-        syncStatus: 'syncing',
       });
-      if (projectId) persistToDB(projectId, newIR);
     } catch (err: any) {
       showToast(err.message);
     }

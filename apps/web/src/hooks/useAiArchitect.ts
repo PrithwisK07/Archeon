@@ -4,7 +4,7 @@ import type { MasterAction } from '@zero-dollar/ir-core';
 import { callApi } from '../lib/api';
 import { useArchitectureStore } from '../store/architectureStore';
 import { ContextOrchestrator } from '../lib/contextOrchestrator';
-import { ShadowGraph } from '@zero-dollar/compiler/src/shadowGraph';
+import { ShadowGraph } from '@zero-dollar/compiler';
 
 export function useAiArchitect() {
   const [isGenerating, setIsGenerating] = useState(false);

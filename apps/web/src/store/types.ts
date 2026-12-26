@@ -1,6 +1,7 @@
 import type { CanonicalIR, Entity, MasterAction, CustomSqlSnippet } from '@zero-dollar/ir-core';
 import type { Node, NodeChange } from 'reactflow';
 import type { UINodeData } from '../lib/reactFlowAdapter';
+import type { SaveStatus } from '../lib/persistence/autosaver';
 
 export interface ChatMessage {
   id: string;
@@ -47,18 +48,23 @@ export interface UISlice {
   showToast: (msg: string) => void;
 }
 
+export interface LoadedProject {
+  ir: CanonicalIR | null;
+  chatHistory: ChatMessage[] | null;
+  customFiles: Record<string, string> | null;
+  repoUrl: string | null;
+  name: string | null;
+}
+
 export interface HistorySlice {
-  projectId: string | null;
   projectName: string;
   past: CanonicalIR[];
   present: CanonicalIR;
   future: CanonicalIR[];
-  syncStatus: 'synced' | 'syncing' | 'error' | 'offline';
-  isDirty: boolean;
-  setSyncStatus: (status: 'synced' | 'syncing' | 'error' | 'offline') => void;
-  loadProjectState: (ir: CanonicalIR, chatHistory: ChatMessage[], repoUrl: string | null, name: string) => void;
-  markClean: () => void;
-  initializeProject: (projectId: string) => Promise<void>;
+  syncStatus: SaveStatus;
+  setSyncStatus: (status: SaveStatus) => void;
+  /** Replaces everything that belongs to a project, so nothing leaks from the last one. */
+  loadProjectState: (project: LoadedProject) => void;
   applyAIPatch: (newIR: CanonicalIR) => void;
   undo: () => void;
   redo: () => void;
@@ -88,16 +94,14 @@ export interface DataEngineSlice {
   autoWireCompositeRelation: (parentEntity: string, childEntity: string) => void;
 }
 
-export interface CompilerSlice {
-  compiledFiles: Record<string, string> | null;
-  isCompiling: boolean;
-  compileError: string | null;
+export interface ProjectSlice {
+  /** Files the user has written or changed, by path. Everything else is generated. */
+  customFiles: Record<string, string>;
   exportedRepoUrl: string | null;
   chatHistory: ChatMessage[];
   setExportedRepoUrl: (url: string | null) => void;
   addChatMessage: (message: Omit<ChatMessage, 'id'>) => void;
-  updateCompiledFile: (path: string, content: string) => void;
-  compileArchitecture: () => Promise<void>;
+  updateCustomFile: (path: string, content: string) => void;
 }
 
-export type StoreState = UISlice & HistorySlice & CanvasSlice & DataEngineSlice & CompilerSlice;
+export type StoreState = UISlice & HistorySlice & CanvasSlice & DataEngineSlice & ProjectSlice;

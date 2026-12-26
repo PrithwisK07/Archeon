@@ -36,9 +36,7 @@ function CanvasInner() {
     present: currentIR,
     nodes,
     onNodesChange,
-    compileArchitecture,
     dispatchManualAction,
-    compiledFiles,
     isCopilotOpen,
     setIsCopilotOpen,
     closeInspector,
@@ -183,7 +181,6 @@ function CanvasInner() {
           if (next) {
             setIsCopilotOpen(false);
             closeInspector();
-            compileArchitecture();
           }
         }}
         onToggleCopilot={() => {
@@ -191,10 +188,7 @@ function CanvasInner() {
           setIsCopilotOpen(next);
           if (next) setIsCodeOpen(false);
         }}
-        onExportGitHub={async () => {
-          if (!compiledFiles || Object.keys(compiledFiles).length === 0) await compileArchitecture();
-          setIsExportModalOpen(true);
-        }}
+        onExportGitHub={() => setIsExportModalOpen(true)}
         isExporting={isExporting}
       />
 

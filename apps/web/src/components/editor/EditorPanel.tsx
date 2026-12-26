@@ -15,16 +15,16 @@ interface EditorPanelProps {
 
 export function EditorPanel({ onClose }: EditorPanelProps) {
   const {
-    compiledFiles,
+    customFiles,
     present,
     projectName,
-    updateCompiledFile,
+    updateCustomFile,
     showToast,
   } = useArchitectureStore();
 
   const studioFiles = useMemo(
-    () => buildStudioFileMap(present, compiledFiles),
-    [present, compiledFiles]
+    () => buildStudioFileMap(present, customFiles),
+    [present, customFiles]
   );
 
 
@@ -254,7 +254,7 @@ export function EditorPanel({ onClose }: EditorPanelProps) {
 
       const updated = editor.getValue();
       setFileContent(updated);
-      updateCompiledFile(activeFile, updated);
+      updateCustomFile(activeFile, updated);
       setShowAIPrompt(false);
       
       // Log success to chat history for shared memory
@@ -470,7 +470,7 @@ export function EditorPanel({ onClose }: EditorPanelProps) {
             onChange={(val) => {
               const nextVal = val || '';
               setFileContent(nextVal);
-              if (activeFile) updateCompiledFile(activeFile, nextVal);
+              if (activeFile) updateCustomFile(activeFile, nextVal);
             }}
             options={{
               minimap: { enabled: false },

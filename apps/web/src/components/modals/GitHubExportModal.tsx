@@ -27,7 +27,7 @@ export function GitHubExportModal({
 }: GitHubExportModalProps) {
   const {
     present,
-    compiledFiles,
+    customFiles,
     chatHistory,
     projectName,
     exportedRepoUrl,
@@ -143,7 +143,7 @@ export function GitHubExportModal({
     try {
       setIsExporting(true);
 
-      const filesPayload = buildStudioFileMap(present, compiledFiles);
+      const filesPayload = buildStudioFileMap(present, customFiles);
 
       const lastUserMsg = [...(chatHistory || [])]
         .reverse()

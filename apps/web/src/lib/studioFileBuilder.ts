@@ -8,12 +8,11 @@ export interface TreeNode {
 }
 
 /**
- * Builds a clean, realistic file map immediately from CanonicalIR
- * and merges any custom/compiled files from the Web Worker.
+ * Builds the exported project from the schema plus the user's own file edits.
  */
 export function buildStudioFileMap(
   ir: CanonicalIR,
-  compiledFiles: Record<string, string> | null
+  customFiles: Record<string, string> = {}
 ): Record<string, string> {
   const files: Record<string, string> = {};
 
@@ -97,9 +96,11 @@ export function buildStudioFileMap(
   
   files['prisma/schema.prisma'] = prismaCode.trimEnd();
 
-  if (compiledFiles?.['prisma/migrations/0_custom_behavior_injections/migration.sql']) {
-    files['prisma/migrations/migration.sql'] =
-      compiledFiles['prisma/migrations/0_custom_behavior_injections/migration.sql'];
+  const customSql = ir.customSql ?? [];
+  if (customSql.length > 0) {
+    files['prisma/migrations/migration.sql'] = customSql
+      .map((snippet) => `-- [${snippet.type}] ${snippet.name}\n${snippet.sql}\n`)
+      .join('\n');
   }
 
   // 2. Server Entry & Prisma Client Lib
@@ -161,7 +162,6 @@ _base${pascal}Router.delete("/:id", async (req, res) => {
     // 3B. Extension Router (Preserved if user modifies it)
     const extRouteKey = `src/routes/${slug}.routes.ts`;
     files[extRouteKey] =
-      compiledFiles?.[extRouteKey] ||
       `import { Router } from "express";
 import { _base${pascal}Router } from "./base/_Base${pascal}Routes";
 
@@ -211,8 +211,8 @@ export async function delete${pascal}(id: string) {
   }
 
   // 4. Preserve any in-memory edits the user made directly in EditorPanel
-  if (compiledFiles) {
-    Object.entries(compiledFiles).forEach(([k, v]) => {
+  {
+    Object.entries(customFiles).forEach(([k, v]) => {
       // FORCE ALWAYS FRESH: Do not overwrite base routes, schema.prisma, or server.ts from cache
       if (
         files[k] !== undefined && 
@@ -227,7 +227,6 @@ export async function delete${pascal}(id: string) {
 
   // 5. Root Config Files
   files['package.json'] =
-    compiledFiles?.['package.json'] ||
     JSON.stringify(
       {
         name: 'nexus-generated-api',

@@ -2,7 +2,7 @@ import { StateCreator } from "zustand";
 import { applyNodeChanges } from "reactflow";
 import type { CanonicalIR } from "@zero-dollar/ir-core";
 import { StoreState, CanvasSlice, StickyNote, StickyNoteColor } from "../types";
-import { normalizeNotes, persistToDB } from "../utils";
+import { normalizeNotes } from "../utils";
 
 export const createCanvasSlice: StateCreator<
   StoreState,
@@ -17,7 +17,7 @@ export const createCanvasSlice: StateCreator<
   setCanvasMode: (mode) => set({ canvasMode: mode }),
 
   addNote: () => {
-    const { present, projectId, showToast } = get();
+    const { present, showToast } = get();
     const palette: StickyNoteColor[] = [
       "yellow",
       "amber",
@@ -43,15 +43,12 @@ export const createCanvasSlice: StateCreator<
     set({
       present: newIR,
       notes: nextNotes,
-      isDirty: true,
-      syncStatus: "syncing",
     });
-    if (projectId) persistToDB(projectId, newIR);
     showToast("Note added to canvas");
   },
 
   updateNote: (id, patch) => {
-    const { present, projectId } = get();
+    const { present } = get();
     const currentNotes = normalizeNotes(present.notes);
     const nextNotes: StickyNote[] = currentNotes.map((n) =>
       n.id === id ? { ...n, ...patch } : n,
@@ -61,14 +58,11 @@ export const createCanvasSlice: StateCreator<
     set({
       present: newIR,
       notes: nextNotes,
-      isDirty: true,
-      syncStatus: "syncing",
     });
-    if (projectId) persistToDB(projectId, newIR);
   },
 
   deleteNote: (id) => {
-    const { present, projectId, showToast } = get();
+    const { present, showToast } = get();
     const currentNotes = normalizeNotes(present.notes);
     const nextNotes: StickyNote[] = currentNotes.filter((n) => n.id !== id);
     const newIR: CanonicalIR = { ...present, notes: nextNotes as any };
@@ -76,10 +70,7 @@ export const createCanvasSlice: StateCreator<
     set({
       present: newIR,
       notes: nextNotes,
-      isDirty: true,
-      syncStatus: "syncing",
     });
-    if (projectId) persistToDB(projectId, newIR);
     showToast("Note deleted");
   },
 

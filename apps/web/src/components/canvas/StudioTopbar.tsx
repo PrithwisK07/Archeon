@@ -20,7 +20,6 @@ export function StudioTopbar({
   const {
     projectName,
     syncStatus,
-    isCompiling,
     exportedRepoUrl,
     isCopilotOpen,
     isApiPlaygroundOpen,
@@ -71,7 +70,13 @@ export function StudioTopbar({
         {syncStatus === 'error' && (
           <span className="text-[#e0708f] flex items-center gap-[5px]">
             <span className="w-1.5 h-1.5 rounded-full bg-[#e0708f]" />
-            sync error
+            not saved, retrying…
+          </span>
+        )}
+        {syncStatus === 'conflict' && (
+          <span className="text-[#e0708f] flex items-center gap-[5px]">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#e0708f]" />
+            not saved: changed elsewhere
           </span>
         )}
       </div>
@@ -149,7 +154,7 @@ export function StudioTopbar({
       <button
         type="button"
         onClick={onExportGitHub}
-        disabled={isExporting || isCompiling}
+        disabled={isExporting}
         className="px-[13px] py-[7px] rounded-[7px] text-[13px] font-semibold text-[#1a1206] bg-gradient-to-br from-[#e08a3c] to-[#c9692a] hover:brightness-110 disabled:opacity-50 flex items-center gap-[7px] transition-all cursor-pointer"
       >
         <svg viewBox="0 0 24 24" fill="currentColor" className="w-3.5 h-3.5">
