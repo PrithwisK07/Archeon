@@ -24,6 +24,13 @@
   "pnpm": {
     "onlyBuiltDependencies": [
       "esbuild"
-    ]
+    ],
+    "overrides": {
+      "dompurify": "^3.5.0",
+      "effect": "^3.22.1",
+      "postcss": "^8.5.23",
+      "source-map-js": "^1.2.2",
+      "ws": "^8.23.0"
+    }
   }
 }

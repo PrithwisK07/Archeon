@@ -82,7 +82,7 @@ export const createCanvasSlice: StateCreator<
       nodes: state.nodes.map((node, i) => ({
         ...node,
         position: {
-          x: 80 + (i % cols) * gapX,
+          x: 140 + (i % cols) * gapX,
           y: 60 + Math.floor(i / cols) * gapY,
         },
       })),
