@@ -7,7 +7,7 @@ import {
   getFileLanguageLabel,
   TreeNode,
 } from '../../lib/studioFileBuilder';
-import { createBrowserClient } from '@supabase/ssr';
+import { callApi } from '../../lib/api';
 
 interface EditorPanelProps {
   onClose: () => void;
@@ -27,10 +27,6 @@ export function EditorPanel({ onClose }: EditorPanelProps) {
     [present, compiledFiles]
   );
 
-  const supabase = useMemo(() => createBrowserClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY! 
-  ), []);
 
   const allPaths = useMemo(() => Object.keys(studioFiles), [studioFiles]);
   const treeNodes = useMemo(() => buildFileTree(allPaths), [allPaths]);
@@ -41,7 +37,7 @@ export function EditorPanel({ onClose }: EditorPanelProps) {
     'src/server.ts';
 
   const [openTabs, setOpenTabs] = useState<string[]>(() => {
-    const initial = ['prisma/schema.prisma', '.env'];
+    const initial = ['prisma/schema.prisma', '.env.example'];
     if (defaultServiceFile && !initial.includes(defaultServiceFile)) {
       initial.push(defaultServiceFile);
     }
@@ -223,9 +219,6 @@ export function EditorPanel({ onClose }: EditorPanelProps) {
 
     try {
       const state = useArchitectureStore.getState();
-      const { data: { session }} = await supabase.auth.getSession();
-      const token = session?.access_token;
-
       // Extract and format history for the LLM
       const recentHistory = state.chatHistory.slice(-12).map((msg) => ({
         role: msg.role === 'ai' ? 'assistant' : 'user',
@@ -234,22 +227,14 @@ export function EditorPanel({ onClose }: EditorPanelProps) {
           : msg.content
       }));
 
-      const response = await fetch('/api/v1/ai/inline', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({
+      const data = await callApi<{ code: string }>('/api/v1/ai/inline', {
+        body: {
           prompt: aiPromptText,
           currentFileContent: fileContent,
           schemaContext: present.entities,
-          history: recentHistory, // Pass formatted history
-        }),
+          history: recentHistory,
+        },
       });
-
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error);
 
       const editor = editorRef.current;
       const position = editor.getPosition() || { lineNumber: 1, column: 1 };

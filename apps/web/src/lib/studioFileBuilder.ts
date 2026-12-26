@@ -248,10 +248,10 @@ export async function delete${pascal}(id: string) {
       2
     );
 
-  files['.env'] =
-    compiledFiles?.['.env'] ||
-    compiledFiles?.['.env.example'] ||
+  // Placeholders only. Real credentials belong in an untracked .env, never in an export.
+  files['.env.example'] =
     `DATABASE_URL="postgresql://postgres:password@localhost:5432/mydb?schema=public"\nPORT=3000\n`;
+  files['.gitignore'] = `node_modules/\ndist/\n.env\n.env.*\n!.env.example\n`;
 
   return files;
 }
@@ -297,7 +297,7 @@ export function buildFileTree(filePaths: string[]): TreeNode[] {
     controllers: 4,
     services: 5,
     'package.json': 90,
-    '.env': 91,
+    '.env.example': 91,
   };
 
   const sortNodes = (nodes: TreeNode[]) => {
