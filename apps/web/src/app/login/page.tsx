@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { createBrowserClient } from "@supabase/ssr";
+import { getSupabase } from '../../lib/supabase/client';
 
 export default function Login() {
   const [mode, setMode] = useState<"login" | "signup">("login");
@@ -14,10 +14,6 @@ export default function Login() {
   const router = useRouter();
   const [isGitHubLoading, setIsGitHubLoading] = useState(false);
 
-  const supabase = createBrowserClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!,
-  );
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -31,8 +27,8 @@ export default function Login() {
 
     const { error } =
       mode === "login"
-        ? await supabase.auth.signInWithPassword({ email, password })
-        : await supabase.auth.signUp({
+        ? await getSupabase().auth.signInWithPassword({ email, password })
+        : await getSupabase().auth.signUp({
             email,
             password,
             options: { data: { full_name: fullName } },
@@ -47,7 +43,7 @@ export default function Login() {
   const handleGitHubAuth = async () => {
     setIsGitHubLoading(true);
 
-    const { error } = await supabase.auth.signInWithOAuth({
+    const { error } = await getSupabase().auth.signInWithOAuth({
       provider: "github",
       options: {
         // Request `repo` scope so we can create repos & push commits directly later

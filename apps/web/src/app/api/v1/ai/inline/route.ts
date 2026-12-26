@@ -1,9 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
+import { requireUser } from '../../../../../lib/server/auth';
 import Groq from "groq-sdk";
 import { GoogleGenAI } from "@google/genai";
-
-export const runtime = "edge";
 
 const groq = new Groq({
   apiKey: process.env.GROQ_API_KEY,
@@ -71,30 +69,7 @@ async function generateWithGemini(systemPrompt: string, history: any[], userProm
 
 export async function POST(req: NextRequest) {
   try {
-    const authHeader = req.headers.get('Authorization');
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      return Response.json({ error: 'Missing or invalid authorization header' }, { status: 401 });
-    }
-
-    const token = authHeader.split(' ')[1];
-    if (!token) {
-      return Response.json({ error: 'Missing or invalid authorization token' }, { status: 401 });
-    }
-    
-    // Instantiate supabase client with the user's JWT
-    const supabase = createClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-      {
-        global: { headers: { Authorization: `Bearer ${token}` } }
-      }
-    );
-
-    const { data: { user }, error: authError } = await supabase.auth.getUser(token);
-
-    if (authError || !user) {
-      return Response.json({ error: 'Unauthorized. Invalid session.' }, { status: 401 });
-    }
+    await requireUser(req);
 
     const { prompt, currentFileContent, schemaContext, history = [] } = await req.json();
 

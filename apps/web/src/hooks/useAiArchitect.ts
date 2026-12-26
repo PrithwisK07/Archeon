@@ -1,6 +1,7 @@
-import { useState, useCallback, useMemo } from 'react';
+import { useState, useCallback } from 'react';
 import { useReactFlow } from 'reactflow';
-import { createBrowserClient } from '@supabase/ssr';
+import type { MasterAction } from '@zero-dollar/ir-core';
+import { callApi } from '../lib/api';
 import { useArchitectureStore } from '../store/architectureStore';
 import { ContextOrchestrator } from '../lib/contextOrchestrator';
 import { ShadowGraph } from '@zero-dollar/compiler/src/shadowGraph';
@@ -11,10 +12,6 @@ export function useAiArchitect() {
   
   const { nodes, applyAIPatch, addChatMessage } = useArchitectureStore();
   
-  const supabase = useMemo(() => createBrowserClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY! 
-  ), []);
 
   const submitPrompt = useCallback(
     async (promptText: string) => {
@@ -41,25 +38,10 @@ export function useAiArchitect() {
             : msg.content
         }));
 
-        const { data: { session }} = await supabase.auth.getSession();
-        const token = session?.access_token;
-
-        const response = await fetch('/api/v1/ai/generate', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          },
-          body: JSON.stringify({ 
-            prompt: promptText, 
-            contextMap, 
-            history: recentHistory, // Inject conversational memory
-            isVisionTask: false 
-          }),
-        });
-
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error || `Gateway Error: ${response.statusText}`);
+        const data = await callApi<{ reasoning: string; actions: MasterAction[] }>(
+          '/api/v1/ai/generate',
+          { body: { prompt: promptText, contextMap, history: recentHistory, isVisionTask: false } }
+        );
 
         addChatMessage({ role: 'ai', content: data.reasoning });
         
@@ -81,7 +63,7 @@ export function useAiArchitect() {
         setIsGenerating(false);
       }
     },
-    [isGenerating, nodes, applyAIPatch, addChatMessage, fitView, supabase]
+    [isGenerating, nodes, applyAIPatch, addChatMessage, fitView]
   );
 
   return {

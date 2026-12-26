@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { callApi } from '../../lib/api';
 import { useArchitectureStore } from '../../store/architectureStore';
 import type { CustomSqlSnippet } from '@zero-dollar/ir-core';
 
@@ -43,20 +44,12 @@ export function SqlGeneratorModal({
     try {
       const targetEntity = currentIR.entities.find((e) => e.name === modalState.entityName);
 
-      const response = await fetch('/api/v1/ai/sql', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: 'Bearer development-token',
-        },
-        body: JSON.stringify({
+      const data = await callApi<{ sql: string }>('/api/v1/ai/sql', {
+        body: {
           prompt: `[${modalState.routineType}] ${sqlPrompt}`,
           targetEntitySchema: targetEntity,
-        }),
+        },
       });
-
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'Failed to generate SQL');
 
       const prefix =
         modalState.routineType === 'TRIGGER'

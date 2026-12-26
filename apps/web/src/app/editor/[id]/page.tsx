@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { createBrowserClient } from '@supabase/ssr';
+import { getSupabase } from '../../../lib/supabase/client';
 import dynamic from 'next/dynamic';
 import { useArchitectureStore } from '../../../store/architectureStore';
 import type { CanonicalIR } from '@zero-dollar/ir-core';
@@ -55,22 +55,17 @@ export default function EditorPage() {
     setSyncStatus,
   } = useArchitectureStore();
 
-  const supabase = createBrowserClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!
-  );
 
   // 1. Initial Data Fetch (Hydration)
   useEffect(() => {
     const fetchProject = async () => {
-      const { data: session } = await supabase.auth.getSession();
+      const { data: session } = await getSupabase().auth.getSession();
       if (!session.session) {
         router.push('/login');
         return;
       }
 
-      const { data, error } = await supabase
-        .from('projects')
+      const { data, error } = await getSupabase().from('projects')
         .select('name, ir_state, chat_history, exported_repo_url')
         .eq('id', projectId)
         .single();
@@ -91,7 +86,7 @@ export default function EditorPage() {
     };
 
     fetchProject();
-  }, [projectId, supabase, router, loadProjectState]);
+  }, [projectId, router, loadProjectState]);
 
   // 2. Debounced Background Sync
   useEffect(() => {
@@ -100,8 +95,7 @@ export default function EditorPage() {
     setSyncStatus('syncing');
 
     const debounceTimer = setTimeout(async () => {
-      const { error } = await supabase
-        .from('projects')
+      const { error } = await getSupabase().from('projects')
         .update({
           ir_state: present,
           chat_history: chatHistory,
@@ -126,7 +120,6 @@ export default function EditorPage() {
     isDirty,
     isLoading,
     projectId,
-    supabase,
     markClean,
     setSyncStatus,
   ]);
