@@ -279,6 +279,7 @@ export const createHistorySlice: StateCreator<StoreState, [], [], HistorySlice> 
 
       if (
         cmd.action === 'UPDATE_FIELD' &&
+        targetEntity &&
         inspectorTarget?.entityName === targetEntity &&
         inspectorTarget?.fieldName === targetField &&
         payload?.name

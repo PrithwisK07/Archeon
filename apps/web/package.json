@@ -6,7 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@faker-js/faker": "^10.6.0",
@@ -14,7 +14,6 @@
     "@monaco-editor/react": "^4.7.0",
     "@supabase/ssr": "^0.12.6",
     "@supabase/supabase-js": "^2.115.0",
-    "@types/swagger-ui-react": "^5.18.0",
     "@zero-dollar/compiler": "workspace:*",
     "@zero-dollar/ir-core": "workspace:*",
     "dexie": "^3.2.4",
@@ -27,7 +26,6 @@
     "react-markdown": "^10.1.0",
     "reactflow": "^11.10.0",
     "remark-gfm": "^4.0.1",
-    "swagger-ui-react": "^5.33.0",
     "zustand": "^4.5.0"
   },
   "devDependencies": {
