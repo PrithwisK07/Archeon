@@ -13,6 +13,8 @@ export interface ColumnContract {
   nullable: boolean;
   /** The database fills it in when it is left out. */
   hasDefault: boolean;
+  /** A counting key. Setting one by hand would make the database hand out the same number later. */
+  assigned: boolean;
   /** Never returned, and cannot be used as a filter. */
   hidden: boolean;
   /** Can only be set by a caller with the admin role. */
@@ -132,6 +134,10 @@ export function parseBody(
     const column = known.get(field);
     if (!column) {
       issues.push({ field, message: 'is not a column of this table' });
+      continue;
+    }
+    if (mode === 'create' && column.assigned) {
+      issues.push({ field, message: 'is assigned by the database' });
       continue;
     }
     if (mode === 'update' && table.key.includes(field)) {

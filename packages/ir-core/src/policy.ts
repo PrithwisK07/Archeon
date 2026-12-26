@@ -53,6 +53,7 @@ export function tableContract(ir: CanonicalIR, name: string): TableContract {
           hasStoredDefault(field) ||
           isAutoIncrement(ir, entity, field) ||
           isGeneratedUuid(ir, entity, field),
+        assigned: isAutoIncrement(ir, entity, field),
         hidden: isHidden(field),
         adminOnly: isAdminOnly(field),
         ...(values ? { values } : {}),
