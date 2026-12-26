@@ -174,6 +174,7 @@ function CanvasInner() {
                 panOnDrag={canvasMode === 'pan'}
                 nodesDraggable={canvasMode === 'select'}
                 elementsSelectable={canvasMode === 'select'}
+                deleteKeyCode={null}
                 fitView
                 proOptions={{ hideAttribution: true }}
                 minZoom={0.35}

@@ -6,6 +6,7 @@ import {
   validateIR,
   type CanonicalIR,
 } from '@zero-dollar/ir-core';
+import { moveCustomFiles } from '@zero-dollar/compiler';
 import { ReactFlowAdapter } from '../../lib/reactFlowAdapter';
 import { carryRows } from '../../lib/sampleData';
 import type { HistorySlice, StoreState } from '../types';
@@ -17,6 +18,7 @@ export const createHistorySlice: StateCreator<StoreState, [], [], HistorySlice> 
   /** Shows `ir` everywhere without touching the undo history. */
   const show = (ir: CanonicalIR) => ({
     present: ir,
+    customFiles: moveCustomFiles(get().customFiles, get().present, ir),
     notes: normalizeNotes(ir.notes),
     nodes: syncUINodes(ir, get().nodes),
   });

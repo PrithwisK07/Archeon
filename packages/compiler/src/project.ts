@@ -56,6 +56,8 @@ const text = (value: string) => JSON.stringify(value);
 
 const tableRoutesPath = (table: string) => `src/routes/${slugName(table)}.routes.ts`;
 
+const handlerPath = (name: string) => `src/handlers/${name}.ts`;
+
 const tableRoutes = (table: string) => `import { Router } from 'express';
 
 /**
@@ -219,7 +221,7 @@ export const tables: Record<string, TableContract> = ${JSON.stringify(
   files['src/generated/routes.ts'] = routesFile(ir);
 
   for (const { name } of ir.entities) files[tableRoutesPath(name)] = tableRoutes(name);
-  for (const { endpoint, name } of endpointHandlers(ir)) files[`src/handlers/${name}.ts`] = handlerFile(endpoint);
+  for (const { endpoint, name } of endpointHandlers(ir)) files[handlerPath(name)] = handlerFile(endpoint);
 
   for (const [path, content] of Object.entries(options.customFiles ?? {})) {
     const known = path in files || path.startsWith('src/custom/');
@@ -228,21 +230,25 @@ export const tables: Record<string, TableContract> = ${JSON.stringify(
   return files;
 }
 
-/** Keeps handwritten routes with their table when it is renamed. */
+/** Keeps handwritten files with their table or endpoint when its file name changes. */
 export function moveCustomFiles(
   customFiles: Record<string, string>,
   before: CanonicalIR,
   after: CanonicalIR
 ): Record<string, string> {
+  const pathsByOwner = (ir: CanonicalIR) =>
+    new Map([
+      ...ir.entities.map((e) => [e.id, tableRoutesPath(e.name)] as const),
+      ...endpointHandlers(ir).map(({ endpoint, name }) => [`${endpoint.method} ${endpoint.path}`, handlerPath(name)] as const),
+    ]);
+  const newPaths = pathsByOwner(after);
   const moves = new Map<string, string>();
-  for (const entity of after.entities) {
-    const previous = before.entities.find((e) => e.id === entity.id);
-    if (previous && slugName(previous.name) !== slugName(entity.name)) {
-      moves.set(tableRoutesPath(previous.name), tableRoutesPath(entity.name));
-    }
+  for (const [owner, path] of pathsByOwner(before)) {
+    const moved = newPaths.get(owner);
+    if (moved && moved !== path && path in customFiles) moves.set(path, moved);
   }
-  if (![...moves.keys()].some((path) => path in customFiles)) return customFiles;
-  const targets = new Set([...moves].filter(([from]) => from in customFiles).map(([, to]) => to));
+  if (moves.size === 0) return customFiles;
+  const targets = new Set(moves.values());
   return Object.fromEntries(
     Object.entries(customFiles)
       .filter(([path]) => moves.has(path) || !targets.has(path))

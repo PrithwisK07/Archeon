@@ -19,4 +19,10 @@ export const createProjectSlice: StateCreator<StoreState, [], [], ProjectSlice> 
         ? state
         : { customFiles: { ...state.customFiles, [path]: content } }
     ),
+
+  resetCustomFile: (path) =>
+    set((state) => {
+      const { [path]: _, ...customFiles } = state.customFiles;
+      return { customFiles };
+    }),
 });

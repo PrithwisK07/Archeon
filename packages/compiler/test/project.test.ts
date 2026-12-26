@@ -280,5 +280,15 @@ describe('user files', () => {
     const files = { 'src/routes/post.routes.ts': '// mine', 'src/access.ts': '// a' };
     expect(moveCustomFiles(files, before, after)).toEqual({ 'src/routes/article.routes.ts': '// mine', 'src/access.ts': '// a' });
     expect(moveCustomFiles(files, before, before)).toBe(files);
+    expect(moveCustomFiles(moveCustomFiles(files, before, after), after, before)).toEqual(files);
+  });
+
+  it('stay with their endpoint when two would share a file name', () => {
+    const endpoint = (path: string) => ({ method: 'GET' as const, path, middlewares: [] });
+    const before = { ...schema([table('Post', id())]), endpoints: [endpoint('/a/b'), endpoint('/a-b')] };
+    const after = { ...before, endpoints: [endpoint('/a-b')] };
+    const files = { 'src/handlers/get-a-b.ts': '// first', 'src/handlers/get-a-b2.ts': '// second' };
+    expect(Object.keys(generateProject(before, { name: 'x' })).filter((p) => p.includes('handlers'))).toEqual(Object.keys(files));
+    expect(moveCustomFiles(files, before, after)).toEqual({ 'src/handlers/get-a-b.ts': '// second' });
   });
 });

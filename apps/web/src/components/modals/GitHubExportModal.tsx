@@ -4,7 +4,7 @@ import { useState, useEffect } from "react";
 import { getSupabase } from '../../lib/supabase/client';
 import { callApi } from "../../lib/api";
 import { useArchitectureStore } from "../../store/architectureStore";
-import { buildStudioFileMap } from "../../lib/studioFileBuilder";
+import { generateProject } from "@zero-dollar/compiler";
 
 interface GitHubConnectionStatus {
   available: boolean;
@@ -143,7 +143,7 @@ export function GitHubExportModal({
     try {
       setIsExporting(true);
 
-      const filesPayload = buildStudioFileMap(present, customFiles);
+      const filesPayload = generateProject(present, { name: projectName, customFiles });
 
       const lastUserMsg = [...(chatHistory || [])]
         .reverse()

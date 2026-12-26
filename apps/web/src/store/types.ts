@@ -90,6 +90,8 @@ export interface ProjectSlice {
   setExportedRepoUrl: (url: string | null) => void;
   addChatMessage: (message: Omit<ChatMessage, 'id'>) => void;
   updateCustomFile: (path: string, content: string) => void;
+  /** Goes back to the generated version. */
+  resetCustomFile: (path: string) => void;
 }
 
 export type StoreState = UISlice & HistorySlice & CanvasSlice & DataEngineSlice & ProjectSlice;

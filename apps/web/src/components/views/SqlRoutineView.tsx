@@ -3,7 +3,7 @@ import Editor from '@monaco-editor/react';
 import { callApi } from '../../lib/api';
 import { useArchitectureStore } from '../../store/architectureStore';
 import type { CustomSqlSnippet } from '@zero-dollar/ir-core';
-import { useMonacoSetup } from '../../hooks/useMonacoSetup';
+import { setupMonaco } from '../../lib/monaco';
 import { InlineAiPrompt } from '../editor/InlineAiPrompt';
 
 export interface SqlRoutineViewProps {
@@ -33,8 +33,6 @@ export function SqlRoutineView({ routine, onJumpToTable }: SqlRoutineViewProps) 
   useEffect(() => {
     isEditingRef.current = isEditing;
   }, [isEditing]);
-
-  useMonacoSetup();
 
   useEffect(() => {
     setLocalName(routine.name);
@@ -159,7 +157,7 @@ export function SqlRoutineView({ routine, onJumpToTable }: SqlRoutineViewProps) 
   };
 
   return (
-    <div className="absolute inset-0 z-28 flex flex-col bg-[#0b0c10] px-[30px] py-[22px] select-none">
+    <div className="nokey absolute inset-0 z-28 flex flex-col bg-[#0b0c10] px-[30px] py-[22px] select-none">
       <div className="flex items-center gap-3 mb-4 flex-wrap">
         <button
           type="button"
@@ -308,6 +306,7 @@ export function SqlRoutineView({ routine, onJumpToTable }: SqlRoutineViewProps) 
           language="sql"
           theme="nexus-dark"
           value={isEditing ? localSql : routine.sql}
+          beforeMount={setupMonaco}
           onMount={handleEditorDidMount}
           onChange={(val) => {
             if (isEditing) setLocalSql(val || '');
