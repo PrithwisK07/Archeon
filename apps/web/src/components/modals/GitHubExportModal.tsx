@@ -2,9 +2,12 @@
 
 import { useState, useEffect } from "react";
 import { getSupabase } from '../../lib/supabase/client';
-import { callApi } from "../../lib/api";
+import { ApiError, callApi } from "../../lib/api";
+import { exportedDesign } from "../../lib/exportedDesign";
 import { useArchitectureStore } from "../../store/architectureStore";
-import { generateProject } from "@zero-dollar/compiler";
+import { isEditableFile } from "@zero-dollar/compiler";
+import type { ExportResult } from "../../lib/server/github/exportProject";
+import { useParams } from "next/navigation";
 
 interface GitHubConnectionStatus {
   available: boolean;
@@ -28,7 +31,6 @@ export function GitHubExportModal({
   const {
     present,
     customFiles,
-    chatHistory,
     projectName,
     exportedRepoUrl,
     setExportedRepoUrl,
@@ -46,12 +48,20 @@ export function GitHubExportModal({
   const [useManualOverride, setUseManualOverride] = useState(false);
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  /** A repository this project did not create, waiting for the user to allow replacing its files. */
+  const [repoToReplace, setRepoToReplace] = useState<string | null>(null);
+  const [result, setResult] = useState<ExportResult | null>(null);
+  const { id: projectId } = useParams<{ id: string }>();
 
 
   useEffect(() => {
     if (!isOpen) return;
+    // Read once: a push saves the URL, and that must not reset an open dialog.
+    const { exportedRepoUrl, projectName } = useArchitectureStore.getState();
 
     setErrorMsg(null);
+    setRepoToReplace(null);
+    setResult(null);
 
     if (exportedRepoUrl) {
       const parts = exportedRepoUrl.replace(/\/+$/, "").split("/");
@@ -84,7 +94,7 @@ export function GitHubExportModal({
     };
 
     checkGitHubAuth();
-  }, [isOpen, exportedRepoUrl, projectName]);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -124,63 +134,54 @@ export function GitHubExportModal({
     }
   };
 
-  const handleExport = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleExport = async (replaceContents: boolean) => {
     setErrorMsg(null);
+    setResult(null);
 
     const cleanRepo = repoName.trim();
-
     if (!cleanRepo) {
       setErrorMsg("Please provide a repository name.");
       return;
     }
-
     if (!isAuthorized) {
       setErrorMsg("Please connect your GitHub account or enter a token.");
       return;
     }
 
+    setIsExporting(true);
     try {
-      setIsExporting(true);
+      const exported = await callApi<ExportResult>("/api/v1/export/github", {
+        body: {
+          projectId,
+          projectName,
+          repoName: cleanRepo,
+          isPrivate,
+          ir: exportedDesign(present),
+          customFiles: Object.fromEntries(
+            Object.entries(customFiles).filter(([path]) => isEditableFile(path))
+          ),
+          token: usesPat ? manualToken.trim() : undefined,
+          commitMessage: commitMessage.trim() || undefined,
+          replaceContents,
+        },
+      });
 
-      const filesPayload = generateProject(present, { name: projectName, customFiles });
-
-      const lastUserMsg = [...(chatHistory || [])]
-        .reverse()
-        .find((m) => m.role === "user")?.content;
-
-      const data = await callApi<{ url?: string; commitMessage?: string }>(
-        "/api/v1/export/github",
-        {
-          body: {
-            repoName: cleanRepo,
-            files: filesPayload,
-            token: usesPat ? manualToken.trim() : undefined,
-            isPrivate,
-            commitMessage: commitMessage.trim() || undefined,
-            recentPrompt: lastUserMsg,
-          },
-        }
-      );
-
-      if (data.url) {
-        setExportedRepoUrl(data.url);
-      }
-
-      if (data.commitMessage) {
-        showToast(`Pushed: "${data.commitMessage}"`);
-      } else {
-        showToast(
-          exportedRepoUrl
-            ? `Pushed commit to ${cleanRepo}!`
-            : `Created & pushed to ${cleanRepo}!`
-        );
-      }
-
+      setRepoToReplace(null);
+      setExportedRepoUrl(exported.url);
       setCommitMessage("");
-      onClose();
-    } catch (err: any) {
-      setErrorMsg(err.message || "Failed to push to GitHub");
+      showToast(
+        exported.commitMessage
+          ? `Pushed: "${exported.commitMessage.split("\n")[0]}"`
+          : "GitHub is already up to date."
+      );
+      if (exported.migrationWarnings.length + exported.keptFiles.length > 0) setResult(exported);
+      else onClose();
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "REPO_EXISTS") {
+        setRepoToReplace((error.details as { repository: string }).repository);
+      } else {
+        setErrorMsg(error instanceof Error ? error.message : "Failed to push to GitHub");
+      }
     } finally {
       setIsExporting(false);
     }
@@ -287,7 +288,12 @@ export function GitHubExportModal({
           </div>
         </div>
 
-        <form onSubmit={handleExport} className="p-5">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void handleExport(false);
+          }}
+          className="p-5">
           <div className="space-y-[18px]">
             {/* Connection */}
             <section>
@@ -584,7 +590,10 @@ export function GitHubExportModal({
                 <input
                   type="text"
                   value={repoName}
-                  onChange={(e) => setRepoName(e.target.value)}
+                  onChange={(e) => {
+                    setRepoName(e.target.value);
+                    setRepoToReplace(null);
+                  }}
                   placeholder="my-archeon-backend"
                   required
                   className="
@@ -670,9 +679,47 @@ export function GitHubExportModal({
                     strokeWidth="1.2"
                   />
                 </svg>
-                Leave empty to generate a conventional commit automatically.
+                Leave empty to describe the design changes automatically.
               </p>
             </section>
+
+            {repoToReplace && (
+              <div role="alert" className="rounded-xl border border-[#e0708f]/25 bg-[#e0708f]/[0.055] p-3 text-[11.5px] leading-[1.6] text-[#d9b3bd]">
+                <p>
+                  <strong className="text-[#e8e8ee]">{repoToReplace}</strong> already exists and holds files this
+                  project did not create. Use another name, or replace everything in it. Its Git history stays.
+                </p>
+                <button
+                  type="button"
+                  disabled={isExporting}
+                  onClick={() => void handleExport(true)}
+                  className="mt-2 rounded-lg border border-[#e0708f]/40 px-2.5 py-1.5 font-medium text-[#e0708f] transition-colors hover:bg-[#e0708f]/10 disabled:opacity-50 cursor-pointer"
+                >
+                  Replace all files in {repoToReplace}
+                </button>
+              </div>
+            )}
+
+            {result && (
+              <div role="status" className="rounded-xl border border-[#e08a3c]/25 bg-[#e08a3c]/[0.055] p-3 text-[11.5px] leading-[1.6] text-[#cfc3b4]">
+                {result.migrationWarnings.length > 0 && (
+                  <>
+                    <p className="font-medium text-[#e8e8ee]">Pushed. Check this before running the new migration:</p>
+                    <ul className="mt-1 list-disc pl-4">
+                      {result.migrationWarnings.map((warning) => <li key={warning}>{warning}</li>)}
+                    </ul>
+                  </>
+                )}
+                {result.keptFiles.length > 0 && (
+                  <>
+                    <p className="mt-1 font-medium text-[#e8e8ee]">Changed on GitHub, so GitHub&apos;s version stayed:</p>
+                    <ul className="mt-1 list-disc pl-4 font-mono">
+                      {result.keptFiles.map((path) => <li key={path}>{path}</li>)}
+                    </ul>
+                  </>
+                )}
+              </div>
+            )}
 
             {/* Error */}
             {errorMsg && (

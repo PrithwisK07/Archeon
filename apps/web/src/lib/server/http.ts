@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import type { z } from 'zod';
 
 /** An error whose message is safe to show to the caller. */
 export class HttpError extends Error {
@@ -57,4 +58,13 @@ export async function readJson(req: Request, maxBytes: number): Promise<unknown>
   } catch {
     throw new HttpError(400, 'Request body is not valid JSON.', 'BAD_REQUEST');
   }
+}
+
+/** Reads a JSON body and checks its shape. Unknown keys are the schema's decision. */
+export async function parseBody<T extends z.ZodType>(req: Request, schema: T, maxBytes: number): Promise<z.output<T>> {
+  const result = schema.safeParse(await readJson(req, maxBytes));
+  if (result.success) return result.data;
+  const [issue] = result.error.issues;
+  const where = issue.path.length > 0 ? `${issue.path.join('.')}: ` : '';
+  throw new HttpError(400, `${where}${issue.message}`, 'BAD_REQUEST');
 }
