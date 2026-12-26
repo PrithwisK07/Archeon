@@ -114,6 +114,62 @@ export function createdObjects(sql: string): CreatedObject[] {
   );
 }
 
+/**
+ * Quoted names in some SQL that are not in the design. PostgreSQL only checks the names inside a
+ * PL/pgSQL body when it runs, so without this a renamed table would break a trigger unnoticed.
+ */
+export function unknownNames(sql: string, ir: CanonicalIR): string[] {
+  const code = sql.replace(/--[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'/g, ' ');
+  const unquote = (name: string) => name.replace(/^"|"$/g, '').replace(/""/g, '"');
+  const own = [...createdObjects(sql).flatMap((o) => o.name.split('.')), ...[...code.matchAll(/\bAS\s+("(?:[^"]|"")+")/gi)].map((m) => m[1])];
+  const known = new Set([
+    'public',
+    ...own.map((name) => unquote(name.trim())),
+    ...ir.entities.flatMap((e) => [e.name, ...e.fields.map((f) => f.name)]),
+    ...ir.enums.map((e) => e.name),
+    ...customSqlOf(ir).flatMap((s) => [s.name, ...createdObjects(s.sql).map((o) => unquote(o.name))]),
+  ]);
+  const names = [...code.matchAll(/"(?:[^"]|"")+"/g)].map((m) => unquote(m[0]));
+  return [...new Set(names)].filter((name) => !known.has(name));
+}
+
+const ROUTINE_WORDS = { TRIGGER: 'trigger', FUNCTION: 'function', STORED_PROCEDURE: 'procedure' } as const;
+
+/**
+ * Why some SQL can't be stored as this routine, or null. Migrations drop and recreate routines
+ * by name, so the SQL may only create routines, one of which has the name shown in the editor.
+ */
+export function routineProblem(
+  snippet: Pick<CustomSqlSnippet, 'id' | 'name' | 'type' | 'sql'>,
+  others: readonly CustomSqlSnippet[] = []
+): string | null {
+  if (snippet.type === 'RAW_MIGRATION') return null;
+  const word = ROUTINE_WORDS[snippet.type];
+  const statements = stripSqlBodies(snippet.sql).split(';').map((s) => s.trim()).filter(Boolean);
+  const other = statements.find(
+    (s) => !/^(CREATE\s+(OR\s+REPLACE\s+)?(FUNCTION|PROCEDURE|(CONSTRAINT\s+)?TRIGGER)|COMMENT\s+ON)\b/i.test(s)
+  );
+  if (other) return `A routine can only create functions, procedures and triggers, not run "${other.replace(/\s+/g, ' ').slice(0, 60)}".`;
+
+  const plain = (name: string) => {
+    const last = name.match(/"(?:[^"]|"")+"|[^".\s]+/g)?.at(-1) ?? name;
+    return last.startsWith('"') ? last.slice(1, -1).replace(/""/g, '"') : last.toLowerCase();
+  };
+  const created = createdObjects(snippet.sql);
+  const kind = snippet.type === 'TRIGGER' ? 'TRIGGER' : 'ROUTINE';
+  // PostgreSQL folds unquoted names to lower case, so MyFunc and myfunc are the same routine.
+  if (!created.some((o) => o.kind === kind && plain(o.name).toLowerCase() === snippet.name.toLowerCase())) {
+    return `The SQL has to create a ${word} named "${snippet.name}".`;
+  }
+  if (snippet.type === 'STORED_PROCEDURE' && !/\bCREATE\s+(OR\s+REPLACE\s+)?PROCEDURE\b/i.test(stripSqlBodies(snippet.sql))) {
+    return `The SQL has to create a procedure, not a function.`;
+  }
+  const key = (o: CreatedObject) => `${o.kind} ${plain(o.name)} ${o.table ? plain(o.table) : ''}`;
+  const keys = new Set(created.map(key));
+  const clash = others.find((o) => o.id !== snippet.id && createdObjects(o.sql).some((c) => keys.has(key(c))));
+  return clash ? `"${clash.name}" already creates something with the same name.` : null;
+}
+
 function dropCustomSql(snippets: CustomSqlSnippet[]): string[] {
   const objects = snippets.filter((s) => s.type !== 'RAW_MIGRATION').flatMap((s) => createdObjects(s.sql));
   return [
