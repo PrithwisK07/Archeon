@@ -4,7 +4,8 @@ import { generateProject, isEditableFile } from '@zero-dollar/compiler';
 import { validateIR } from '@zero-dollar/ir-core';
 import { useArchitectureStore } from '../../store/architectureStore';
 import { buildFileTree, fileLanguage, type TreeNode } from '../../lib/fileTree';
-import { setupMonaco } from '../../lib/monaco';
+import { exportedDesign } from '../../lib/exportedDesign';
+import { insertAtCursor, setupMonaco, textAroundCursor } from '../../lib/monaco';
 import { callApi } from '../../lib/api';
 
 interface EditorPanelProps {
@@ -114,39 +115,11 @@ export function EditorPanel({ onClose }: EditorPanelProps) {
 
     try {
       const state = useArchitectureStore.getState();
-      // Extract and format history for the LLM
-      const recentHistory = state.chatHistory.slice(-12).map((msg) => ({
-        role: msg.role === 'ai' ? 'assistant' : 'user',
-        content: msg.role === 'warn' 
-          ? `[SYSTEM ERROR FROM PREVIOUS ACTION]: ${msg.content}` 
-          : msg.content
-      }));
-
-      const data = await callApi<{ code: string }>('/api/v1/ai/inline', {
-        body: {
-          prompt: aiPromptText,
-          currentFileContent: fileContent,
-          schemaContext: present.entities,
-          history: recentHistory,
-        },
-      });
-
       const editor = editorRef.current;
-      const position = editor.getPosition() || { lineNumber: 1, column: 1 };
-
-      editor.executeEdits('ai-inline', [
-        {
-          range: {
-            startLineNumber: position.lineNumber,
-            startColumn: position.column,
-            endLineNumber: position.lineNumber,
-            endColumn: position.column,
-          },
-          text: data.code,
-          forceMoveMarkers: true,
-        },
-      ]);
-
+      const { code } = await callApi<{ code: string }>('/api/v1/ai/inline', {
+        body: { ir: exportedDesign(present), prompt: aiPromptText, path: activeFile, ...textAroundCursor(editor) },
+      });
+      insertAtCursor(editor, code);
       updateCustomFile(activeFile, editor.getValue());
       setShowAIPrompt(false);
       
@@ -156,14 +129,8 @@ export function EditorPanel({ onClose }: EditorPanelProps) {
 
       setAiPromptText('');
       showToast('Inline code injected');
-    } catch (err: any) {
-      console.error('Inline generation failed:', err);
-      // Log the exact error so the LLM can read it if the user asks for help
-      useArchitectureStore.getState().addChatMessage({ 
-        role: 'warn', 
-        content: `Inline generation failed: ${err.message}` 
-      });
-      showToast('Failed to generate inline code snippet');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Failed to generate code.');
     } finally {
       setIsGenerating(false);
     }

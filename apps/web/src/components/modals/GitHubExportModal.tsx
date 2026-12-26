@@ -4,6 +4,8 @@ import { useState, useEffect } from "react";
 import { getSupabase } from '../../lib/supabase/client';
 import { ApiError, callApi } from "../../lib/api";
 import { exportedDesign } from "../../lib/exportedDesign";
+import { checkDatabase } from "../../lib/sqlCheck/checkDatabase";
+import { outdatedRoutines } from "../../lib/sqlCheck/routines";
 import { useArchitectureStore } from "../../store/architectureStore";
 import { isEditableFile } from "@zero-dollar/compiler";
 import type { ExportResult } from "../../lib/server/github/exportProject";
@@ -150,6 +152,19 @@ export function GitHubExportModal({
 
     setIsExporting(true);
     try {
+      const outdated = outdatedRoutines(present);
+      if (
+        outdated.length > 0 &&
+        !window.confirm(`These SQL routines use names that are not in the design, so they may fail when they run:\n\n${outdated.join("\n")}\n\nExport anyway?`)
+      ) {
+        return;
+      }
+      const check = present.customSql?.length ? await checkDatabase(present) : null;
+      if (check?.status === "refused") {
+        setErrorMsg(`PostgreSQL refuses this design, so it was not exported: ${check.error}`);
+        return;
+      }
+
       const exported = await callApi<ExportResult>("/api/v1/export/github", {
         body: {
           projectId,

@@ -41,3 +41,26 @@ export function setupMonaco(monaco: Monaco): void {
     },
   });
 }
+
+type Position = { lineNumber: number; column: number };
+interface CodeEditor {
+  getPosition(): Position | null;
+  getValue(): string;
+  getModel(): { getOffsetAt(position: Position): number } | null;
+  executeEdits(source: string, edits: { range: object; text: string; forceMoveMarkers: boolean }[]): void;
+}
+
+const cursor = (editor: CodeEditor): Position => editor.getPosition() ?? { lineNumber: 1, column: 1 };
+
+export function textAroundCursor(editor: CodeEditor): { before: string; after: string } {
+  // Offsets count characters as the model stores them, so line endings are taken from there too.
+  const text = editor.getValue();
+  const offset = editor.getModel()?.getOffsetAt(cursor(editor)) ?? 0;
+  return { before: text.slice(0, offset), after: text.slice(offset) };
+}
+
+export function insertAtCursor(editor: CodeEditor, text: string): void {
+  const { lineNumber, column } = cursor(editor);
+  const range = { startLineNumber: lineNumber, startColumn: column, endLineNumber: lineNumber, endColumn: column };
+  editor.executeEdits('ai-inline', [{ range, text, forceMoveMarkers: true }]);
+}
