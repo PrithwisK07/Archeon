@@ -2,12 +2,12 @@ import { memo, useState, useRef, useEffect } from 'react';
 import { Handle, Position, NodeProps } from 'reactflow';
 import type { UINodeData } from '../../lib/reactFlowAdapter';
 import { useArchitectureStore } from '../../store/architectureStore';
-import { SeedEngine } from '../../lib/seedEngine';
-import type { Field } from '@zero-dollar/ir-core';
+import { primaryKeyOf, uniqueName, type Field } from '@zero-dollar/ir-core';
 
 const DISPLAY_TYPE_LABELS: Record<Field['type'], string> = {
   uuid: 'uuid',
   string: 'text',
+  integer: 'integer',
   number: 'numeric',
   boolean: 'boolean',
   datetime: 'timestamptz',
@@ -17,6 +17,7 @@ const DISPLAY_TYPE_LABELS: Record<Field['type'], string> = {
 const TYPE_BADGE_STYLES: Record<Field['type'], string> = {
   uuid: 'text-[#8b7ff0] bg-[#8b7ff0]/12',
   string: 'text-[#8a8b9a] bg-white/[0.05]',
+  integer: 'text-[#e08a3c] bg-[#e08a3c]/12',
   number: 'text-[#e08a3c] bg-[#e08a3c]/12',
   datetime: 'text-[#3fc6d8] bg-[#3fc6d8]/12',
   boolean: 'text-[#8fbf6b] bg-[#8fbf6b]/12',
@@ -26,13 +27,10 @@ const TYPE_BADGE_STYLES: Record<Field['type'], string> = {
 export const EntityNode = memo(({ data, selected, id }: NodeProps<UINodeData>) => {
   const { entity, colorHex, fkFields } = data;
   const {
-    dispatchManualAction,
+    dispatch,
     present,
     openInspector,
     inspectorTarget,
-    closeInspector,
-    showToast,
-    autoWireCompositeRelation,
   } = useArchitectureStore();
 
   const [editingEntity, setEditingEntity] = useState(false);
@@ -44,13 +42,8 @@ export const EntityNode = memo(({ data, selected, id }: NodeProps<UINodeData>) =
 
   const liveEntity =
     present.entities.find((e) => e.name === entity.name) || entity;
-  const pkFields = SeedEngine.getEntityPkFields(liveEntity);
+  const pkFields = primaryKeyOf(liveEntity);
   const isCompositePkTable = pkFields.length > 1;
-
-  // Detect if this table has an incomplete incoming composite FK
-  const incompleteIncoming = SeedEngine.getIncompleteCompositeRelations(
-    present
-  ).filter((g) => g.childEntity === liveEntity.name);
 
   // Track which columns belong to secondary indexes (@@index or @@unique)
   const indexedFieldsMap = new Map<string, boolean>();
@@ -66,29 +59,18 @@ export const EntityNode = memo(({ data, selected, id }: NodeProps<UINodeData>) =
 
   const handleAddRow = (e: React.MouseEvent) => {
     e.stopPropagation();
-    const nextIndex = entity.fields.length + 1;
-    let fieldName = `col_${nextIndex}`;
-    while (entity.fields.some((f) => f.name === fieldName)) {
-      fieldName = `col_${nextIndex}_${Math.floor(Math.random() * 99)}`;
-    }
-    dispatchManualAction({
+    const fieldName = uniqueName(`col_${entity.fields.length + 1}`, entity.fields.map((f) => f.name));
+    const added = dispatch({
       action: 'ADD_FIELD',
       targetEntity: entity.name,
-      payload: { name: fieldName, type: 'string', nullable: false, unique: false },
+      payload: { name: fieldName, type: 'string', nullable: false, unique: false, isPrimaryKey: false },
     });
-    openInspector(entity.name, fieldName);
+    if (added) openInspector(entity.name, fieldName);
   };
 
   const handleDeleteEntity = (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (inspectorTarget?.entityName === entity.name) {
-      closeInspector();
-    }
-    dispatchManualAction({
-      action: 'REMOVE_ENTITY',
-      targetEntity: entity.name,
-    });
-    showToast('Table deleted');
+    dispatch({ action: 'REMOVE_ENTITY', targetEntity: entity.name }, 'Table deleted.');
   };
 
   const commitEntityName = (
@@ -96,7 +78,7 @@ export const EntityNode = memo(({ data, selected, id }: NodeProps<UINodeData>) =
   ) => {
     const newName = e.currentTarget.value.trim().replace(/[^a-zA-Z0-9_]/g, '_');
     if (newName && newName !== entity.name) {
-      dispatchManualAction({
+      dispatch({
         action: 'UPDATE_ENTITY',
         targetEntity: entity.name,
         payload: { name: newName },
@@ -348,35 +330,6 @@ export const EntityNode = memo(({ data, selected, id }: NodeProps<UINodeData>) =
             </div>
           );
         })}
-
-        {/* Incomplete Composite FK Visual Warning Banner + 1-Click Auto-Wire */}
-        {incompleteIncoming.map((group) => (
-          <div
-            key={`${group.parentEntity}-${group.childEntity}`}
-            onClick={(e) => e.stopPropagation()}
-            className="nodrag nopan mx-2 my-1.5 p-2 rounded-lg bg-[#e08a3c]/12 border border-dashed border-[#e08a3c]/50 text-[10.5px] space-y-1.5"
-          >
-            <div className="flex items-start gap-1.5 text-[#e08a3c] font-mono leading-snug">
-              <span>⚠️</span>
-              <span>
-                Incomplete composite FK from <strong>{group.parentEntity}</strong>:
-                also wire{' '}
-                <code className="underline">
-                  {group.missingParentPkFields.join(', ')}
-                </code>
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() =>
-                autoWireCompositeRelation(group.parentEntity, group.childEntity)
-              }
-              className="w-full py-1 px-2 rounded bg-[#e08a3c] text-[#1a1206] font-semibold text-[10.5px] hover:brightness-110 cursor-pointer transition-all"
-            >
-              + Auto-wire {group.missingParentPkFields.join(', ')}
-            </button>
-          </div>
-        ))}
 
         {/* Subtle Add Column Row on Card Hover */}
         <button

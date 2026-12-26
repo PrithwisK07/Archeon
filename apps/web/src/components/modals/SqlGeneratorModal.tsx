@@ -22,7 +22,7 @@ export function SqlGeneratorModal({
 }: SqlGeneratorModalProps) {
   const {
     present: currentIR,
-    dispatchManualAction,
+    dispatch,
     addChatMessage,
     setActiveRoutineId,
     showToast,
@@ -60,7 +60,7 @@ export function SqlGeneratorModal({
       const baseSlug = (modalState.entityName || 'schema').toLowerCase();
       const newId = crypto.randomUUID();
 
-      dispatchManualAction({
+      dispatch({
         action: 'ADD_CUSTOM_SQL',
         payload: {
           id: newId,

@@ -12,7 +12,7 @@ export interface SqlRoutineViewProps {
 }
 
 export function SqlRoutineView({ routine, onJumpToTable }: SqlRoutineViewProps) {
-  const { setActiveRoutineId, dispatchManualAction, showToast, present, addChatMessage } =
+  const { setActiveRoutineId, dispatch, showToast, present, addChatMessage } =
     useArchitectureStore();
   
   const [copied, setCopied] = useState(false);
@@ -135,18 +135,13 @@ export function SqlRoutineView({ routine, onJumpToTable }: SqlRoutineViewProps) 
       return;
     }
 
-    dispatchManualAction({
-      action: 'UPDATE_CUSTOM_SQL',
-      id: routine.id,
-      payload: { 
-        name: cleanName, 
-        sql: localSql 
-      },
-    });
-    
+    const saved = dispatch(
+      { action: 'UPDATE_CUSTOM_SQL', id: routine.id, payload: { name: cleanName, sql: localSql } },
+      'Saved changes.'
+    );
+    if (!saved) return;
     setIsEditing(false);
     setShowAIPrompt(false);
-    showToast('Saved changes');
   };
 
   const handleCancelEdit = () => {
@@ -158,12 +153,8 @@ export function SqlRoutineView({ routine, onJumpToTable }: SqlRoutineViewProps) 
 
   const handleDelete = () => {
     if (confirm(`Are you sure you want to delete "${routine.name}"?`)) {
-      dispatchManualAction({
-        action: 'REMOVE_CUSTOM_SQL',
-        id: routine.id,
-      });
       setActiveRoutineId(null);
-      showToast('Routine deleted');
+      dispatch({ action: 'REMOVE_CUSTOM_SQL', id: routine.id }, 'Routine deleted.');
     }
   };
 

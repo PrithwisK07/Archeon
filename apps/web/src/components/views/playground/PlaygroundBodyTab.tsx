@@ -160,10 +160,12 @@ export function PlaygroundBodyTab({
                         className="w-full bg-[#0b0c10] border border-white/[0.08] rounded px-2 py-1.5 text-[#8a8b9a] outline-none"
                       >
                         <option value="string">text</option>
+                        <option value="integer">integer</option>
                         <option value="number">numeric</option>
                         <option value="boolean">boolean</option>
                         <option value="uuid">uuid</option>
                         <option value="datetime">datetime</option>
+                        <option value="json">json</option>
                       </select>
                     )}
                   </td>

@@ -11,6 +11,8 @@ import ReactFlow, {
 // @ts-ignore
 import 'reactflow/dist/style.css';
 import { useArchitectureStore } from '../../store/architectureStore';
+import { connectColumns } from '../../lib/connectColumns';
+import { newTableAction } from '../../lib/newTable';
 import { ReactFlowAdapter } from '../../lib/reactFlowAdapter';
 import { useCanvasShortcuts } from '../../hooks/useCanvasShortcuts';
 import { useAiArchitect } from '../../hooks/useAiArchitect';
@@ -36,7 +38,7 @@ function CanvasInner() {
     present: currentIR,
     nodes,
     onNodesChange,
-    dispatchManualAction,
+    dispatch,
     isCopilotOpen,
     setIsCopilotOpen,
     closeInspector,
@@ -47,7 +49,6 @@ function CanvasInner() {
     isApiPlaygroundOpen,
     canvasMode,
     toastMessage,
-    showToast,
     autoArrangeNodes,
     
   } = useArchitectureStore();
@@ -99,62 +100,18 @@ function CanvasInner() {
   const onConnect = useCallback(
     (params: Connection) => {
       if (!params.source || !params.target) return;
-      const sourceField = params.sourceHandle?.replace('source-', '');
-      const targetField = params.targetHandle?.replace('target-', '');
-      const sourceNode = nodes.find((n) => n.id === params.source);
-      const targetNode = nodes.find((n) => n.id === params.target);
-      const sourceFieldData = sourceNode?.data.entity.fields.find((f: any) => f.name === sourceField);
-      const targetFieldData = targetNode?.data.entity.fields.find((f: any) => f.name === targetField);
-
-      if (sourceFieldData && targetFieldData) {
-        const isSourcePk = sourceFieldData.isPrimaryKey ?? sourceFieldData.name === 'id';
-        const isTargetPk = targetFieldData.isPrimaryKey ?? targetFieldData.name === 'id';
-
-        if (isSourcePk && isTargetPk) {
-          dispatchManualAction({
-            action: 'UPDATE_FIELD',
-            targetEntity: params.target,
-            targetField: targetField!,
-            payload: { isPrimaryKey: false, unique: false, type: sourceFieldData.type },
-          });
-        } else if (sourceFieldData.type !== targetFieldData.type) {
-          dispatchManualAction({
-            action: 'UPDATE_FIELD',
-            targetEntity: params.target,
-            targetField: targetField!,
-            payload: { type: sourceFieldData.type },
-          });
-        }
-      }
-
-      dispatchManualAction({
-        action: 'ADD_RELATION',
-        payload: { sourceEntity: params.source, targetEntity: params.target, sourceField, targetField, type: 'ONE_TO_MANY' },
-      });
-      showToast('Relationship connected');
+      const sourceField = params.sourceHandle?.replace(/^source-/, '');
+      const targetField = params.targetHandle?.replace(/^target-/, '');
+      dispatch(
+        connectColumns(currentIR, params.source, sourceField, params.target, targetField),
+        'Relationship connected.'
+      );
     },
-    [nodes, dispatchManualAction, showToast]
+    [currentIR, dispatch]
   );
 
   const handleAddTable = () => {
-    let idx = currentIR.entities.length + 1;
-    let tableName = `table_${idx}`;
-    while (currentIR.entities.some((e) => e.name === tableName)) {
-      idx++;
-      tableName = `table_${idx}`;
-    }
-
-    dispatchManualAction({
-      action: 'ADD_ENTITY',
-      payload: {
-        name: tableName,
-        fields: [
-          { name: 'id', type: 'uuid', nullable: false, unique: true, isPrimaryKey: true },
-          { name: 'created_at', type: 'datetime', nullable: false, unique: false },
-        ],
-      },
-    });
-    showToast('New table added — describe its fields to Copilot to fill it in');
+    dispatch(newTableAction(currentIR), 'New table added. Describe its fields to Copilot to fill it in.');
   };
 
   const handleJumpToGraphNode = (tableName: string) => {

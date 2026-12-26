@@ -114,7 +114,7 @@ export function PlaygroundParamsTab({
                 <tr className="bg-[#14161d] border-b border-white/[0.08] text-[#565766] text-[11px]">
                   <th className="py-2 px-3 w-10 text-center">✓</th>
                   <th className="py-2 px-3 w-48">Column Key</th>
-                  <th className="py-2 px-3">Filter Value (contains)</th>
+                  <th className="py-2 px-3">Value (text columns match part of it)</th>
                   <th className="py-2 px-3 w-10" />
                 </tr>
               </thead>

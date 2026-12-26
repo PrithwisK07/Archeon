@@ -4,13 +4,13 @@ import type { MasterAction } from '@zero-dollar/ir-core';
 import { callApi } from '../lib/api';
 import { useArchitectureStore } from '../store/architectureStore';
 import { ContextOrchestrator } from '../lib/contextOrchestrator';
-import { ShadowGraph } from '@zero-dollar/compiler';
+
 
 export function useAiArchitect() {
   const [isGenerating, setIsGenerating] = useState(false);
   const { fitView } = useReactFlow();
   
-  const { nodes, applyAIPatch, addChatMessage } = useArchitectureStore();
+  const { nodes, applySchema, addChatMessage } = useArchitectureStore();
   
 
   const submitPrompt = useCallback(
@@ -43,12 +43,9 @@ export function useAiArchitect() {
           { body: { prompt: promptText, contextMap, history: recentHistory, isVisionTask: false } }
         );
 
-        addChatMessage({ role: 'ai', content: data.reasoning });
-        
-        const latestPresent = useArchitectureStore.getState().present;
-        
-        const newIR = ShadowGraph.simulateAndValidate(latestPresent, data.actions);
-        applyAIPatch(newIR);
+        // Applied to the latest state, and announced only once it has worked.
+        const notes = applySchema(data.actions);
+        addChatMessage({ role: 'ai', content: [data.reasoning, ...notes.map((n) => `- ${n}`)].join('\n') });
 
         setTimeout(() => fitView({ padding: 0.2, duration: 600 }), 100);
       } catch (err: any) {
@@ -63,7 +60,7 @@ export function useAiArchitect() {
         setIsGenerating(false);
       }
     },
-    [isGenerating, nodes, applyAIPatch, addChatMessage, fitView]
+    [isGenerating, nodes, applySchema, addChatMessage, fitView]
   );
 
   return {

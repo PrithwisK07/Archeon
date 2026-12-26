@@ -1,14 +1,16 @@
 import { useState } from 'react';
-import type { Entity } from '@zero-dollar/ir-core';
+import { primaryKeyOf, type Entity, type IndexConfig } from '@zero-dollar/ir-core';
 import { useArchitectureStore } from '../../../store/architectureStore';
-import { SeedEngine } from '../../../lib/seedEngine';
 
 export function TableIndexes({ entity }: { entity: Entity }) {
-  const { updateEntityIndexes, showToast } = useArchitectureStore();
+  const { dispatch, showToast } = useArchitectureStore();
   const [selectedIdxFields, setSelectedIdxFields] = useState<string[]>([]);
   const [newIdxUnique, setNewIdxUnique] = useState(false);
 
-  const entityPkFields = SeedEngine.getEntityPkFields(entity);
+  const entityPkFields = primaryKeyOf(entity);
+
+  const saveIndexes = (indexes: IndexConfig[], success: string) =>
+    dispatch({ action: 'UPDATE_ENTITY', targetEntity: entity.name, payload: { indexes } }, success);
 
   const handleAddIndex = () => {
     if (selectedIdxFields.length === 0) return;
@@ -23,19 +25,18 @@ export function TableIndexes({ entity }: { entity: Entity }) {
     const nextIndexes = [
       ...currentIndexes,
       {
-        name: `idx_${entity.name.toLowerCase()}_${selectedIdxFields.join('_')}`,
         fields: selectedIdxFields,
         unique: newIdxUnique,
       },
     ];
-    updateEntityIndexes(entity.name, nextIndexes);
+    if (!saveIndexes(nextIndexes, 'Index added.')) return;
     setSelectedIdxFields([]);
     setNewIdxUnique(false);
   };
 
   const handleRemoveIndex = (idxToRemove: number) => {
     const nextIndexes = (entity.indexes || []).filter((_, i) => i !== idxToRemove);
-    updateEntityIndexes(entity.name, nextIndexes);
+    saveIndexes(nextIndexes, 'Index removed.');
   };
 
   return (
