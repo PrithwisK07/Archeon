@@ -1,11 +1,11 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { useParams, useRouter } from 'next/navigation';
-import { getSupabase } from '../../../lib/supabase/client';
+import { useState } from 'react';
+import Link from 'next/link';
+import { useParams } from 'next/navigation';
 import dynamic from 'next/dynamic';
+import { useProjectPersistence } from '../../../hooks/useProjectPersistence';
 import { useArchitectureStore } from '../../../store/architectureStore';
-import type { CanonicalIR } from '@zero-dollar/ir-core';
 
 function ArcheonLoadingScreen({ label }: { label: string }) {
   return (
@@ -39,94 +39,98 @@ const DynamicCanvas = dynamic(() => import('../../../components/canvas/Canvas'),
   loading: () => <ArcheonLoadingScreen label="Mounting schema.graph…" />,
 });
 
+function EditorMessage({ title, message, onRetry }: { title: string; message: string; onRetry?: () => void }) {
+  return (
+    <div className="w-screen h-screen bg-[#0b0c10] text-[#e8e8ee] flex items-center justify-center p-6">
+      <div role="alert" className="max-w-md bg-[#14161d] border border-white/[0.09] rounded-2xl px-6 py-5 space-y-3">
+        <h1 className="text-[15px] font-semibold">{title}</h1>
+        <p className="text-[12.5px] leading-relaxed text-[#8a8b9a]">{message}</p>
+        <div className="flex gap-2 pt-1">
+          {onRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              className="px-3 py-1.5 rounded-lg bg-[#e08a3c] text-[#1a1206] text-[12px] font-semibold cursor-pointer"
+            >
+              Try again
+            </button>
+          )}
+          <Link
+            href="/dashboard"
+            className="px-3 py-1.5 rounded-lg border border-white/[0.09] text-[12px] text-[#e8e8ee]"
+          >
+            Back to workspaces
+          </Link>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ConflictBanner({ onReload, onKeepMine }: { onReload: () => void; onKeepMine: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <div
+      role="alert"
+      className="fixed top-[62px] left-1/2 -translate-x-1/2 z-90 max-w-[min(620px,92vw)] bg-[#14161d] border border-[#e0708f]/40 rounded-xl px-4 py-3 shadow-2xl text-[#e8e8ee]"
+    >
+      <p className="text-[12.5px] font-semibold">This project was changed in another tab or device</p>
+      <p className="mt-1 text-[12px] text-[#8a8b9a]">
+        Your latest edits are not saved. Choose which version to keep; the other one is replaced.
+      </p>
+      {error && <p className="mt-1 text-[12px] text-[#e0708f]">{error}</p>}
+      <div className="mt-2.5 flex gap-2">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onReload}
+          className="px-3 py-1.5 rounded-lg border border-white/[0.14] text-[12px] disabled:opacity-50 cursor-pointer"
+        >
+          Load the saved version
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            setError(null);
+            try {
+              await onKeepMine();
+            } catch (err) {
+              setError(err instanceof Error ? err.message : 'Could not save.');
+            } finally {
+              setBusy(false);
+            }
+          }}
+          className="px-3 py-1.5 rounded-lg bg-[#e08a3c] text-[#1a1206] text-[12px] font-semibold disabled:opacity-50 cursor-pointer"
+        >
+          Keep my version
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export default function EditorPage() {
-  const params = useParams();
-  const projectId = params.id as string;
-  const router = useRouter();
-  const [isLoading, setIsLoading] = useState(true);
+  const { id } = useParams<{ id: string }>();
+  const { state, reload, keepMine } = useProjectPersistence(id);
+  const syncStatus = useArchitectureStore((s) => s.syncStatus);
 
-  const {
-    present,
-    chatHistory,
-    exportedRepoUrl,
-    isDirty,
-    loadProjectState,
-    markClean,
-    setSyncStatus,
-  } = useArchitectureStore();
-
-
-  // 1. Initial Data Fetch (Hydration)
-  useEffect(() => {
-    const fetchProject = async () => {
-      const { data: session } = await getSupabase().auth.getSession();
-      if (!session.session) {
-        router.push('/login');
-        return;
-      }
-
-      const { data, error } = await getSupabase().from('projects')
-        .select('name, ir_state, chat_history, exported_repo_url')
-        .eq('id', projectId)
-        .single();
-
-      if (error || !data) {
-        console.error('Failed to load project:', error);
-        router.push('/dashboard');
-        return;
-      }
-
-      loadProjectState(
-        data.ir_state as CanonicalIR,
-        data.chat_history,
-        data.exported_repo_url,
-        data.name
-      );
-      setIsLoading(false);
-    };
-
-    fetchProject();
-  }, [projectId, router, loadProjectState]);
-
-  // 2. Debounced Background Sync
-  useEffect(() => {
-    if (!isDirty || isLoading) return;
-
-    setSyncStatus('syncing');
-
-    const debounceTimer = setTimeout(async () => {
-      const { error } = await getSupabase().from('projects')
-        .update({
-          ir_state: present,
-          chat_history: chatHistory,
-          exported_repo_url: exportedRepoUrl,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', projectId);
-
-      if (error) {
-        console.error('Sync failed:', error);
-        setSyncStatus('error');
-      } else {
-        markClean();
-      }
-    }, 1500);
-
-    return () => clearTimeout(debounceTimer);
-  }, [
-    present,
-    chatHistory,
-    exportedRepoUrl,
-    isDirty,
-    isLoading,
-    projectId,
-    markClean,
-    setSyncStatus,
-  ]);
-
-  if (isLoading) {
-    return <ArcheonLoadingScreen label="Hydrating workspace state…" />;
+  if (state.phase === 'loading') return <ArcheonLoadingScreen label="Hydrating workspace state…" />;
+  if (state.phase === 'error') {
+    return (
+      <EditorMessage
+        title={state.kind === 'not-found' ? 'Project not found' : 'Project could not be loaded'}
+        message={state.message}
+        onRetry={state.kind === 'failed' ? reload : undefined}
+      />
+    );
   }
-
-  return <DynamicCanvas />;
+  return (
+    <>
+      <DynamicCanvas />
+      {syncStatus === 'conflict' && <ConflictBanner onReload={reload} onKeepMine={keepMine} />}
+    </>
+  );
 }

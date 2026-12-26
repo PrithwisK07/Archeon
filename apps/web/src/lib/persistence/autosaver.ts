@@ -28,9 +28,13 @@ export class Autosaver<T extends object> {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private inFlight: Promise<void> | null = null;
   private failures = 0;
+  private status: SaveStatus = 'synced';
   private halted: 'conflict' | 'disposed' | null = null;
 
+  private read: () => T;
+
   constructor(private readonly options: AutosaverOptions<T>) {
+    this.read = options.read;
     this.confirmed = options.read();
     this.revision = options.revision;
   }
@@ -39,15 +43,15 @@ export class Autosaver<T extends object> {
   notify(): void {
     if (this.halted) return;
     if (!this.hasUnsavedChanges()) {
-      if (!this.inFlight) this.options.onStatus('synced');
+      if (!this.inFlight) this.setStatus('synced');
       return;
     }
-    if (this.failures === 0) this.options.onStatus('syncing');
+    if (this.failures === 0) this.setStatus('syncing');
     if (!this.inFlight) this.schedule(this.options.delayMs ?? 1000);
   }
 
   hasUnsavedChanges(): boolean {
-    const now = this.options.read();
+    const now = this.read();
     return (Object.keys(now) as (keyof T)[]).some((key) => now[key] !== this.confirmed[key]);
   }
 
@@ -67,13 +71,25 @@ export class Autosaver<T extends object> {
   overwrite(revision: number): Promise<boolean> {
     if (this.halted === 'conflict') this.halted = null;
     this.revision = revision;
-    this.options.onStatus('syncing');
+    this.setStatus('syncing');
     return this.flush();
+  }
+
+  /** Points the saver at a frozen copy, so a final flush cannot read someone else's state. */
+  setSource(read: () => T): void {
+    this.read = read;
   }
 
   dispose(): void {
     this.clearTimer();
     this.halted = 'disposed';
+  }
+
+  /** Reports changes only: status often lives in the store whose updates call `notify`. */
+  private setStatus(status: SaveStatus): void {
+    if (this.status === status) return;
+    this.status = status;
+    this.options.onStatus(status);
   }
 
   private schedule(delay: number): void {
@@ -102,7 +118,7 @@ export class Autosaver<T extends object> {
   }
 
   private async run(): Promise<void> {
-    const snapshot = this.options.read();
+    const snapshot = this.read();
     let result: SaveResult;
     try {
       result = await this.options.save(snapshot, this.revision);
@@ -115,10 +131,10 @@ export class Autosaver<T extends object> {
       this.failures = 0;
     } else if (result.conflict) {
       if (this.halted !== 'disposed') this.halted = 'conflict';
-      this.options.onStatus('conflict');
+      this.setStatus('conflict');
     } else {
       this.failures++;
-      this.options.onStatus('error');
+      this.setStatus('error');
     }
   }
 }

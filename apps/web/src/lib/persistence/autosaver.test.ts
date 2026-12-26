@@ -112,6 +112,23 @@ describe('Autosaver', () => {
     expect(server.doc).toEqual({ ir: { v: 3 } });
   });
 
+  // Regression: the editor keeps the status in the same store it saves from.
+  it('does not loop when a status update triggers notify', async () => {
+    const server = createServer();
+    let state: Doc = { ir: { v: 0 } };
+    const saver: Autosaver<Doc> = new Autosaver<Doc>({
+      revision: 0,
+      read: () => state,
+      save: server.save,
+      onStatus: () => saver.notify(),
+    });
+    saver.notify();
+    state = { ir: { v: 1 } };
+    saver.notify();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(server.saves).toBe(1);
+  });
+
   it('flushes everything, including edits made during the flush', async () => {
     const server = createServer();
     const tab = openTab(server);
