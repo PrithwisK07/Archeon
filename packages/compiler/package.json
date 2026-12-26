@@ -2,8 +2,8 @@
   "name": "@zero-dollar/compiler",
   "version": "1.0.0",
   "private": true,
-  "main": "./src/shadowGraph.ts",
-  "types": "./src/shadowGraph.ts",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
   "scripts": {
     "typecheck": "tsc --noEmit"
   },
