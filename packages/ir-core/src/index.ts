@@ -6,3 +6,4 @@ export * from './policy';
 export * from './validate';
 export * from './normalize';
 export * from './engine';
+export * from './rows';
