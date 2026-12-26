@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createServerClient } from "@supabase/ssr";
-import { cookies } from "next/headers";
+import { requireUser } from "../../../../../lib/server/auth";
+import { errorResponse } from "../../../../../lib/server/http";
+import { GITHUB_COOKIE, openConnection } from "../../../../../lib/server/githubToken";
 import Groq from "groq-sdk";
 
 const groq = new Groq({
@@ -9,43 +10,7 @@ const groq = new Groq({
 
 export async function POST(req: NextRequest) {
   try {
-    // 1. SECURITY FIX: Validate Supabase session before accepting any GitHub operations
-    const authHeader = req.headers.get("Authorization");
-    
-    if (!authHeader || !authHeader.startsWith("Bearer ")) {
-      return NextResponse.json(
-        { error: "Unauthorized. Missing authentication token." },
-        { status: 401 },
-      );
-    }
-
-    const supabaseToken = authHeader.split(" ")[1];
-    const cookieStore = await cookies();
-
-    const supabase = createServerClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!,
-      {
-        cookies: {
-          getAll() {
-            return cookieStore.getAll();
-          },
-          setAll() {},
-        },
-        global: { headers: { Authorization: `Bearer ${supabaseToken}` } },
-      },
-    );
-
-    const {
-      data: { user },
-      error: authError,
-    } = await supabase.auth.getUser();
-    if (authError || !user) {
-      return NextResponse.json(
-        { error: "Unauthorized. Invalid session." },
-        { status: 401 },
-      );
-    }
+    const { user } = await requireUser(req);
 
     // 2. Parse request and resolve GitHub token
     const {
@@ -57,14 +22,8 @@ export async function POST(req: NextRequest) {
       commitMessage: manualCommitMessage,
     } = await req.json();
 
-    const {
-      data: { session },
-    } = await supabase.auth.getSession();
-
     const githubToken =
-      bodyToken ||
-      session?.provider_token ||
-      session?.user?.user_metadata?.github_token;
+      bodyToken || openConnection(req.cookies.get(GITHUB_COOKIE)?.value, user.id)?.token;
 
     if (!repoName || !files || !githubToken) {
       return NextResponse.json(
@@ -278,7 +237,6 @@ export async function POST(req: NextRequest) {
       commitMessage: finalCommitMessage,
     });
   } catch (error: any) {
-    console.error("GitHub Export Error:", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return errorResponse(error, "export/github");
   }
 }

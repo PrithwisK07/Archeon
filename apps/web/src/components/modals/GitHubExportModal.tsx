@@ -1,9 +1,16 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
-import { createBrowserClient } from "@supabase/ssr";
+import { useState, useEffect } from "react";
+import { getSupabase } from '../../lib/supabase/client';
+import { callApi } from "../../lib/api";
 import { useArchitectureStore } from "../../store/architectureStore";
 import { buildStudioFileMap } from "../../lib/studioFileBuilder";
+
+interface GitHubConnectionStatus {
+  available: boolean;
+  connected: boolean;
+  username: string | null;
+}
 
 interface GitHubExportModalProps {
   isOpen: boolean;
@@ -32,21 +39,14 @@ export function GitHubExportModal({
   const [commitMessage, setCommitMessage] = useState("");
   const [isPrivate, setIsPrivate] = useState(true);
 
-  const [oauthToken, setOauthToken] = useState<string | null>(null);
+  const [isConnected, setIsConnected] = useState(false);
+  const [canConnect, setCanConnect] = useState(true);
   const [githubUsername, setGithubUsername] = useState<string | null>(null);
   const [manualToken, setManualToken] = useState("");
   const [useManualOverride, setUseManualOverride] = useState(false);
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const supabase = useMemo(
-    () =>
-      createBrowserClient(
-        process.env.NEXT_PUBLIC_SUPABASE_URL!,
-        process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!
-      ),
-    []
-  );
 
   useEffect(() => {
     if (!isOpen) return;
@@ -69,29 +69,18 @@ export function GitHubExportModal({
 
     const checkGitHubAuth = async () => {
       setCheckingAuth(true);
-
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-
-      const token =
-        session?.provider_token ||
-        user?.user_metadata?.github_token ||
-        null;
-
-      const username =
-        session?.user?.user_metadata?.github_username ||
-        session?.user?.user_metadata?.user_name ||
-        session?.user?.user_metadata?.preferred_username ||
-        null;
-
-      setOauthToken(token);
-      setGithubUsername(username);
-      setCheckingAuth(false);
+      try {
+        const status = await callApi<GitHubConnectionStatus>("/api/v1/github/connection", {
+          method: "GET",
+        });
+        setIsConnected(status.connected);
+        setCanConnect(status.available);
+        setGithubUsername(status.username);
+      } catch (err: any) {
+        setErrorMsg(err.message);
+      } finally {
+        setCheckingAuth(false);
+      }
     };
 
     checkGitHubAuth();
@@ -99,14 +88,13 @@ export function GitHubExportModal({
 
   if (!isOpen) return null;
 
-  const effectiveToken = useManualOverride
-    ? manualToken.trim()
-    : oauthToken || manualToken.trim();
+  const usesPat = useManualOverride || !isConnected;
+  const isAuthorized = !usesPat || manualToken.trim() !== "";
 
   const handleConnectGitHub = async () => {
     const returnPath = window.location.pathname + window.location.search;
 
-    const { error } = await supabase.auth.signInWithOAuth({
+    const { error } = await getSupabase().auth.signInWithOAuth({
       provider: "github",
       options: {
         scopes: "repo read:user user:email",
@@ -124,24 +112,16 @@ export function GitHubExportModal({
 
   const handleDisconnect = async () => {
     setCheckingAuth(true);
-
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (user) {
-      await supabase.auth.updateUser({
-        data: {
-          github_token: null,
-          github_username: null,
-        },
-      });
+    try {
+      await callApi("/api/v1/github/connection", { method: "DELETE" });
+      setIsConnected(false);
+      setGithubUsername(null);
+      setErrorMsg("Disconnected. Connect again to use GitHub sign-in.");
+    } catch (err: any) {
+      setErrorMsg(err.message);
+    } finally {
+      setCheckingAuth(false);
     }
-
-    setOauthToken(null);
-    setGithubUsername(null);
-    setCheckingAuth(false);
-    setErrorMsg("Disconnected. Please connect again to fetch a fresh token.");
   };
 
   const handleExport = async (e: React.FormEvent) => {
@@ -155,7 +135,7 @@ export function GitHubExportModal({
       return;
     }
 
-    if (!effectiveToken) {
+    if (!isAuthorized) {
       setErrorMsg("Please connect your GitHub account or enter a token.");
       return;
     }
@@ -169,35 +149,19 @@ export function GitHubExportModal({
         .reverse()
         .find((m) => m.role === "user")?.content;
 
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-
-      const token = session?.access_token;
-
-      const res = await fetch("/api/v1/export/github", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          repoName: cleanRepo,
-          files: filesPayload,
-          token: effectiveToken,
-          isPrivate,
-          commitMessage: commitMessage.trim() || undefined,
-          recentPrompt: lastUserMsg,
-        }),
-      });
-
-      const data = await res.json().catch(() => ({}));
-
-      if (!res.ok) {
-        throw new Error(
-          data.error || `GitHub export failed (${res.status})`
-        );
-      }
+      const data = await callApi<{ url?: string; commitMessage?: string }>(
+        "/api/v1/export/github",
+        {
+          body: {
+            repoName: cleanRepo,
+            files: filesPayload,
+            token: usesPat ? manualToken.trim() : undefined,
+            isPrivate,
+            commitMessage: commitMessage.trim() || undefined,
+            recentPrompt: lastUserMsg,
+          },
+        }
+      );
 
       if (data.url) {
         setExportedRepoUrl(data.url);
@@ -332,7 +296,7 @@ export function GitHubExportModal({
                   Authentication
                 </label>
 
-                {oauthToken && !useManualOverride && !checkingAuth && (
+                {isConnected && !useManualOverride && !checkingAuth && (
                   <span className="text-[10px] font-mono text-[#555762]">
                     OAuth
                   </span>
@@ -354,7 +318,7 @@ export function GitHubExportModal({
                     Checking GitHub connection…
                   </span>
                 </div>
-              ) : oauthToken && !useManualOverride ? (
+              ) : isConnected && !useManualOverride ? (
                 <div
                   className="
                     rounded-xl
@@ -417,18 +381,18 @@ export function GitHubExportModal({
                   <div className="mb-3 flex items-center justify-between gap-3">
                     <div>
                       <p className="text-[11.5px] font-medium text-[#c9cad1]">
-                        {oauthToken
+                        {isConnected
                           ? "Using a custom access token"
                           : "GitHub account not connected"}
                       </p>
                       <p className="mt-0.5 text-[9.5px] text-[#656774]">
-                        {oauthToken
+                        {isConnected
                           ? "Your PAT will be used for this export"
                           : "Connect GitHub or provide a personal token"}
                       </p>
                     </div>
 
-                    {oauthToken ? (
+                    {isConnected ? (
                       <button
                         type="button"
                         onClick={() => setUseManualOverride(false)}
@@ -450,6 +414,8 @@ export function GitHubExportModal({
                       <button
                         type="button"
                         onClick={handleConnectGitHub}
+                        disabled={!canConnect}
+                        title={canConnect ? undefined : "GitHub sign-in is not set up on this server. Use a personal access token."}
                         className="
                           flex shrink-0 items-center gap-1.5
                           rounded-lg
@@ -778,7 +744,7 @@ export function GitHubExportModal({
 
               <button
                 type="submit"
-                disabled={isExporting || (!effectiveToken && !checkingAuth)}
+                disabled={isExporting || (!isAuthorized && !checkingAuth)}
                 className="
                   group relative
                   flex items-center gap-2
