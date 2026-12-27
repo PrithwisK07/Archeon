@@ -14,7 +14,7 @@ interface MoveMessage {
 }
 type Presence = Pick<Peer, 'userId' | 'selected' | 'asking'>;
 
-const PRESENCE_INTERVAL_MS = 1000;
+const PRESENCE_INTERVAL_MS = 400;
 const STILL_MOVING_MS = 1500;
 /** Someone who closed their laptop in the middle of a drag must not hold a table forever. */
 const DRAG_TIMEOUT_MS = 4000;

@@ -61,11 +61,16 @@ export const EntityNode = memo(({ data, selected, id }: NodeProps<UINodeData>) =
 
   const handleAddRow = (e: React.MouseEvent) => {
     e.stopPropagation();
-    const fieldName = uniqueName(`col_${entity.fields.length + 1}`, entity.fields.map((f) => f.name));
-    const added = dispatch({
-      action: 'ADD_FIELD',
-      targetEntity: entity.name,
-      payload: { name: fieldName, type: 'string', nullable: false, unique: false, isPrimaryKey: false },
+    let fieldName = '';
+    const added = dispatch((ir) => {
+      const current = ir.entities.find((e) => e.id === entity.id) ?? entity;
+      const names = current.fields.map((f) => f.name);
+      fieldName = uniqueName(`col_${names.length + 1}`, names);
+      return [{
+        action: 'ADD_FIELD',
+        targetEntity: current.name,
+        payload: { name: fieldName, type: 'string', nullable: false, unique: false, isPrimaryKey: false },
+      }];
     });
     if (added) openInspector(entity.name, fieldName);
   };

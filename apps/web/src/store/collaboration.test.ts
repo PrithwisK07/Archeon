@@ -3,6 +3,7 @@ import { createDatabaseSql } from '@zero-dollar/compiler';
 import { validateIR, type SchemaAction } from '@zero-dollar/ir-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SUPABASE_STUB, migrations, runAs } from '../../../../supabase/tests/supabaseStub';
+import { newTableAction } from '../lib/newTable';
 import { SyncEngine, type Transport } from '../lib/collab/syncEngine';
 import { createArchitectureStore } from './architectureStore';
 import type { ProjectDocument } from './projectDocument';
@@ -88,6 +89,16 @@ describe('two people at the same moment', () => {
     // The new tables do not end up on top of each other.
     const [a, b] = Object.values(ana.state.layout);
     expect(a).not.toEqual(b);
+  });
+
+  it('can press "Add table" together, and get two tables', async () => {
+    const id = await newProject();
+    const [ana, ben] = [await browser(id, ANA), await browser(id, BEN)];
+    for (const { state } of [ana, ben]) expect(state.dispatch((ir) => [newTableAction(ir)])).toBe(true);
+    await settle([ana, ben]);
+    expect(names(ana)).toEqual(['table_1', 'table_2']);
+    expect(shared(ben)).toEqual(shared(ana));
+    expect(ben.dropped).toEqual([]);
   });
 
   it('can not break a rule together that neither broke alone', async () => {

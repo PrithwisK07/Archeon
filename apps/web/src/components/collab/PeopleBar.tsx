@@ -14,7 +14,7 @@ function Avatar({ person, title, onClick }: { person: Person; title: string; onC
       aria-label={title}
       onClick={onClick}
       disabled={!onClick}
-      className="-ml-1.5 h-[27px] w-[27px] flex-none rounded-full border-2 border-[#14161d] text-[10px] font-bold text-[#12131a] transition-transform enabled:hover:-translate-y-0.5 enabled:cursor-pointer first:ml-0"
+      className="-ml-1 h-[27px] w-[27px] flex-none rounded-full border-2 border-[#14161d] text-[10px] font-bold text-[#12131a] transition-transform enabled:hover:-translate-y-0.5 enabled:cursor-pointer first:ml-0"
       style={{ backgroundColor: personColor(person.color) }}
     >
       {initials(person.name)}
@@ -41,7 +41,7 @@ export function PeopleBar({ onFind }: { onFind: (clientId: string) => void }) {
       {others.length > SHOWN && (
         <span
           title={others.slice(SHOWN).map((o) => o.person.name).join(', ')}
-          className="-ml-1.5 flex h-[27px] min-w-[27px] items-center justify-center rounded-full border-2 border-[#14161d] bg-[#2a2d38] px-1 text-[10px] font-semibold"
+          className="-ml-1 flex h-[27px] min-w-[27px] items-center justify-center rounded-full border-2 border-[#14161d] bg-[#2a2d38] px-1 text-[10px] font-semibold"
         >
           +{others.length - SHOWN}
         </span>

@@ -32,7 +32,7 @@ export function Toolbar() {
   }, [searchOpen]);
 
   const handleAddTable = () =>
-    dispatch(newTableAction(present), 'New table added. Describe its fields to Copilot to fill it in.');
+    dispatch((ir) => [newTableAction(ir)], 'New table added. Describe its fields to Copilot to fill it in.');
 
   const handleDuplicate = () => {
     const selectedNode = nodes.find((n) => n.selected);
@@ -41,8 +41,13 @@ export function Toolbar() {
       return;
     }
 
-    const action = duplicateTableAction(present, selectedNode.id);
-    if (action) dispatch(action, 'Table duplicated.');
+    const { entity } = selectedNode.data;
+    dispatch((ir) => {
+      const current = ir.entities.find((e) => e.id === entity.id);
+      const action = current && duplicateTableAction(ir, current.name);
+      if (!action) throw new Error(`Table "${entity.name}" does not exist any more.`);
+      return [action];
+    }, 'Table duplicated.');
   };
 
   const handleDelete = () => {
@@ -161,7 +166,7 @@ export function Toolbar() {
           </svg>
         </button>
 
-        <div className="w-5 h-px bg-white/[0.09] my-[3px]" />
+        <div hidden={!canEdit} className="w-5 h-px bg-white/[0.09] my-[3px]" />
 
         <button type="button" title="Undo (Ctrl+Z)" hidden={!canEdit} onClick={undo} className={railBtnClass()}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" className="w-4 h-4">
@@ -175,7 +180,7 @@ export function Toolbar() {
           </svg>
         </button>
 
-        <div className="w-5 h-px bg-white/[0.09] my-[3px]" />
+        <div hidden={!canEdit} className="w-5 h-px bg-white/[0.09] my-[3px]" />
 
         <button
           type="button"

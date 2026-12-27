@@ -121,7 +121,7 @@ function CanvasInner() {
   );
 
   const handleAddTable = () => {
-    dispatch(newTableAction(currentIR), 'New table added. Describe its fields to Copilot to fill it in.');
+    dispatch((ir) => [newTableAction(ir)], 'New table added. Describe its fields to Copilot to fill it in.');
   };
 
   const handleJumpToGraphNode = (tableName: string) => {
@@ -223,6 +223,7 @@ function CanvasInner() {
                 elementsSelectable={canvasMode === 'select'}
                 deleteKeyCode={null}
                 fitView
+                fitViewOptions={{ maxZoom: 1, padding: 0.2 }}
                 proOptions={{ hideAttribution: true }}
                 minZoom={0.35}
                 maxZoom={1.8}

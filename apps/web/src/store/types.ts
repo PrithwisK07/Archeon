@@ -47,6 +47,9 @@ export interface UISlice {
   showToast: (msg: string) => void;
 }
 
+/** Actions, or a function that makes them for the current design, for example with a name that is free. */
+export type ActionSource = SchemaAction[] | ((ir: CanonicalIR) => SchemaAction[]);
+
 export type Session = SyncEngine<ProjectDocument>;
 
 export interface HistorySlice {
@@ -71,11 +74,11 @@ export interface HistorySlice {
   /** `change` for edits to the design alone. */
   changeDesign: (edit: Edit<CanonicalIR>) => void;
   /** Applies schema actions as one step. Throws, changing nothing, if any is refused. */
-  applySchema: (actions: SchemaAction[]) => string[];
+  applySchema: (actions: ActionSource) => string[];
   undo: () => void;
   redo: () => void;
   /** `applySchema` for buttons: shows `success` or the reason it failed, and returns which. */
-  dispatch: (actions: SchemaAction | SchemaAction[], success?: string) => boolean;
+  dispatch: (actions: SchemaAction | ActionSource, success?: string) => boolean;
 }
 
 export interface Step {

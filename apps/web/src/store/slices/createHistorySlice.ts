@@ -120,7 +120,7 @@ export const createHistorySlice: StateCreator<StoreState, [], [], HistorySlice> 
     applySchema: (actions) => {
       let notes: string[] = [];
       get().changeDesign((current: CanonicalIR) => {
-        const result = applyActions(current, actions);
+        const result = applyActions(current, typeof actions === 'function' ? actions(current) : actions);
         notes = result.notes;
         return sameJson(result.ir, current) ? current : carryRows(result.ir);
       });
@@ -130,7 +130,7 @@ export const createHistorySlice: StateCreator<StoreState, [], [], HistorySlice> 
     dispatch: (actions, success) => {
       const { applySchema, showToast } = get();
       try {
-        const notes = applySchema(Array.isArray(actions) ? actions : [actions]);
+        const notes = applySchema(Array.isArray(actions) || typeof actions === 'function' ? actions : [actions]);
         const message = [success, ...notes].filter(Boolean).join(' ');
         if (message) showToast(message);
         return true;
