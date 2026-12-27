@@ -5,7 +5,9 @@ import { validateIR } from '@zero-dollar/ir-core';
 import { useArchitectureStore } from '../../store/architectureStore';
 import { buildFileTree, fileLanguage, type TreeNode } from '../../lib/fileTree';
 import { exportedDesign } from '../../lib/exportedDesign';
-import { insertAtCursor, setupMonaco, textAroundCursor } from '../../lib/monaco';
+import { liveChannel } from '../../lib/collab/liveChannel';
+import { insertAtCursor, replaceText, setupMonaco, textAroundCursor } from '../../lib/monaco';
+import { useRemoteCarets } from '../../hooks/useRemoteCarets';
 import { callApi } from '../../lib/api';
 
 interface EditorPanelProps {
@@ -22,6 +24,7 @@ export function EditorPanel({ onClose }: EditorPanelProps) {
     updateCustomFile,
     resetCustomFile,
     showToast,
+    canEdit,
   } = useArchitectureStore();
 
   const issues = useMemo(() => validateIR(present), [present]);
@@ -35,6 +38,7 @@ export function EditorPanel({ onClose }: EditorPanelProps) {
   const [activeFile, setActiveFile] = useState<string>(FIRST_FILE);
   const fileContent = files[activeFile] ?? '';
   const isEditable = isEditableFile(activeFile);
+  const canType = isEditable && canEdit;
   const isEdited = isEditable && activeFile in customFiles;
 
   const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({
@@ -49,6 +53,11 @@ export function EditorPanel({ onClose }: EditorPanelProps) {
   const [isGenerating, setIsGenerating] = useState(false);
   const editorRef = useRef<any>(null);
   const [monaco, setMonaco] = useState<Monaco | null>(null);
+  /** What each open file said before the edit that is being made. */
+  const lastText = useRef(new Map<string, string>());
+  const isReceiving = useRef(false);
+  useRemoteCarets(monaco, editorRef.current, activeFile);
+  useEffect(() => () => liveChannel()?.setCaret(null), []);
 
   // A rename or a deletion can take an open file away.
   useEffect(() => {
@@ -70,9 +79,13 @@ export function EditorPanel({ onClose }: EditorPanelProps) {
     for (const [path, content] of Object.entries(files)) {
       const uri = monaco.Uri.parse(`file:///${path}`);
       uris.add(uri.toString());
-      const model = monaco.editor.getModel(uri);
-      if (!model) monaco.editor.createModel(content, fileLanguage(path).monaco, uri);
-      else if (path !== activeFile && model.getValue() !== content) model.setValue(content);
+      const model = monaco.editor.getModel(uri) ?? monaco.editor.createModel(content, fileLanguage(path).monaco, uri);
+      // While someone types, this can run for a text that is already one key old.
+      const latest = useArchitectureStore.getState().customFiles[path] ?? content;
+      isReceiving.current = true;
+      replaceText(model, latest);
+      isReceiving.current = false;
+      lastText.current.set(path, latest);
     }
     for (const model of monaco.editor.getModels()) {
       if (!uris.has(model.uri.toString()) && !model.isAttachedToEditor()) model.dispose();
@@ -101,6 +114,10 @@ export function EditorPanel({ onClose }: EditorPanelProps) {
 
   const handleEditorDidMount = (editor: any, monaco: Monaco) => {
     editorRef.current = editor;
+    editor.onDidChangeCursorPosition(() => {
+      const model = editor.getModel();
+      if (model) liveChannel()?.setCaret({ path: model.uri.path.slice(1), offset: model.getOffsetAt(editor.getPosition()) });
+    });
     setMonaco(monaco);
     monaco.editor.setTheme('nexus-dark');
 
@@ -110,7 +127,7 @@ export function EditorPanel({ onClose }: EditorPanelProps) {
   };
 
   const handleInlineGenerate = async () => {
-    if (!aiPromptText.trim() || !editorRef.current || !isEditable) return;
+    if (!aiPromptText.trim() || !editorRef.current || !canType) return;
     setIsGenerating(true);
 
     try {
@@ -120,7 +137,6 @@ export function EditorPanel({ onClose }: EditorPanelProps) {
         body: { ir: exportedDesign(present), prompt: aiPromptText, path: activeFile, ...textAroundCursor(editor) },
       });
       insertAtCursor(editor, code);
-      updateCustomFile(activeFile, editor.getValue());
       setShowAIPrompt(false);
       
       // Log success to chat history for shared memory
@@ -270,7 +286,7 @@ export function EditorPanel({ onClose }: EditorPanelProps) {
           <div className="flex items-center gap-2 px-3 shrink-0 border-l border-white/[0.07] h-full bg-[#101219]">
             <button
               type="button"
-              disabled={!isEditable}
+              disabled={!canType}
               onClick={() => setShowAIPrompt((prev) => !prev)}
               title={isEditable ? 'Inline AI Code Generator (Cmd+K)' : 'This file is generated'}
               className="disabled:opacity-40 disabled:pointer-events-none px-2 py-0.5 rounded bg-white/[0.04] hover:bg-[#8b7ff0]/15 border border-white/[0.08] hover:border-[#8b7ff0]/40 text-[10.5px] font-mono text-[#8a8b9a] hover:text-[#8b7ff0] transition-colors cursor-pointer"
@@ -290,7 +306,7 @@ export function EditorPanel({ onClose }: EditorPanelProps) {
         </div>
 
         <div className="flex-1 relative overflow-hidden bg-[#0b0c10]">
-          {showAIPrompt && isEditable && (
+          {showAIPrompt && canType && (
             <div className="absolute top-3 left-1/2 -translate-x-1/2 w-[88%] max-w-md bg-[#14161d] border border-[#8b7ff0]/50 rounded-xl p-3 shadow-2xl z-20 flex flex-col gap-2">
               <input
                 autoFocus
@@ -332,17 +348,20 @@ export function EditorPanel({ onClose }: EditorPanelProps) {
             path={`file:///${activeFile}`}
             language={monacoLang}
             theme="nexus-dark"
-            value={fileContent}
+            defaultValue={fileContent}
             beforeMount={setupMonaco}
             onMount={handleEditorDidMount}
             onChange={(value = '') => {
-              if (isEditable && value !== fileContent) updateCustomFile(activeFile, value);
+              const original = lastText.current.get(activeFile) ?? fileContent;
+              if (isReceiving.current || !canType || value === original) return;
+              lastText.current.set(activeFile, value);
+              updateCustomFile(activeFile, value, original);
             }}
             options={{
-              readOnly: !isEditable,
+              readOnly: !canType,
               // Tests type-check the generated files with the real packages, which the browser does not have.
               renderValidationDecorations: isEditable ? 'on' : 'off',
-              readOnlyMessage: { value: 'Archeon generates this file. Change the design, or edit src/routes, src/handlers, src/access.ts or src/extensions.ts.' },
+              readOnlyMessage: { value: isEditable ? 'You can view this project, but not change it.' : 'Archeon generates this file. Change the design, or edit src/routes, src/handlers, src/access.ts or src/extensions.ts.' },
               minimap: { enabled: false },
               fontSize: 12.5,
               lineHeight: 21,
@@ -367,9 +386,9 @@ export function EditorPanel({ onClose }: EditorPanelProps) {
           <span className="truncate">{activeFile}</span>
           <div className="flex items-center gap-3 shrink-0">
             <span className={isEditable ? 'text-[#8fbf6b]' : undefined}>
-              {isEdited ? 'Edited' : isEditable ? 'Editable' : 'Generated, read-only'}
+              {isEdited ? 'Edited' : canType ? 'Editable' : isEditable ? 'View only' : 'Generated, read-only'}
             </span>
-            {isEdited && (
+            {isEdited && canEdit && (
               <button
                 type="button"
                 onClick={() => {

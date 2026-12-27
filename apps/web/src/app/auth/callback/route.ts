@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { createServerClient, type CookieOptions } from '@supabase/ssr';
 import { SUPABASE_KEY, SUPABASE_URL } from '../../../lib/supabase/env';
-import { safeNextPath } from '../../../lib/server/safePath';
+import { safeNextPath } from '../../../lib/safePath';
 import {
   GITHUB_COOKIE,
   githubCookieOptions,

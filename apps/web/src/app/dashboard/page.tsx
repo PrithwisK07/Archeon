@@ -25,6 +25,7 @@ interface Project {
   name: string;
   updated_at: string;
   ir_state?: CanonicalIR | null;
+  user_id: string;
 }
 
 function formatRelativeTime(dateString: string): string {
@@ -54,6 +55,7 @@ function WorkspaceThumbSVG({ colorKeys }: { colorKeys: string[] }) {
 export default function Dashboard() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [userId, setUserId] = useState<string | null>(null);
   const [userInitials, setUserInitials] = useState('PK');
   const [menuOpen, setMenuOpen] = useState(false);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
@@ -70,6 +72,7 @@ export default function Dashboard() {
       }
 
       const user = sessionData.session.user;
+      setUserId(user.id);
       const nameMeta = user.user_metadata?.full_name || user.email || 'Architect';
       const parts = nameMeta.trim().split(/[\s.@_]+/);
       const initials =
@@ -79,7 +82,7 @@ export default function Dashboard() {
       setUserInitials(initials);
 
       const { data, error } = await getSupabase().from('projects')
-        .select('id, name, updated_at, ir_state')
+        .select('id, name, updated_at, ir_state, user_id')
         .order('updated_at', { ascending: false });
 
       if (!error && data) setProjects(data);
@@ -222,6 +225,11 @@ export default function Dashboard() {
                     }}
                   />
                   <WorkspaceThumbSVG colorKeys={colors} />
+                  {project.user_id !== userId && (
+                    <span className="absolute right-2 top-2 rounded-full border border-white/[0.14] bg-[#14161d] px-2 py-[2px] text-[10.5px] text-[#c9cad1]">
+                      Shared with you
+                    </span>
+                  )}
                 </div>
                 <div className="p-[13px_14px_15px]">
                   <div className="font-mono text-[13px] font-semibold mb-1 truncate">{project.name}</div>

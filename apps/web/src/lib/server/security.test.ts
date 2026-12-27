@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { openConnection, sealConnection } from './githubToken';
 import { HttpError, errorResponse, readJson } from './http';
-import { safeNextPath } from './safePath';
+import { safeNextPath } from '../safePath';
 
 describe('safeNextPath', () => {
   it.each(['/dashboard', '/editor/123?tab=code#top'])('keeps %s', (path) => {

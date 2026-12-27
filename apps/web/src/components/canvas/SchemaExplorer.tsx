@@ -14,6 +14,7 @@ export function SchemaExplorer() {
     setActiveRoutineId,
     activeTableName,
     setActiveTableName,
+    canEdit,
   } = useArchitectureStore();
 
   const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
@@ -221,6 +222,7 @@ export function SchemaExplorer() {
                 </button>
                 <button
                   type="button"
+                  hidden={!canEdit}
                   onClick={() => openSqlModalWithType(group.defaultType)}
                   title={`Generate AI ${group.title.slice(0, -1)}`}
                   className={`w-5 h-5 rounded text-[#565766] ${group.hoverPlusColor} hover:bg-white/[0.05] flex items-center justify-center text-xs cursor-pointer`}

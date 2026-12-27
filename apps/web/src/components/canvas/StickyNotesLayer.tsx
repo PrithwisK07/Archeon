@@ -1,7 +1,10 @@
+import { useEffect, useRef } from 'react';
 import { useReactFlow, useViewport } from 'reactflow';
+import { liveChannel } from '../../lib/collab/liveChannel';
 import {
   useArchitectureStore,
-  StickyNoteColor,
+  type StickyNote,
+  type StickyNoteColor,
 } from '../../store/architectureStore';
 
 const NOTE_THEMES: Record<
@@ -73,16 +76,113 @@ export function ZoomHud() {
   );
 }
 
-export function StickyNotesLayer({ onAddTable }: { onAddTable: () => void }) {
-  const {
-    present,
-    notes: storeNotes,
-    updateNote,
-    deleteNote,
-  } = useArchitectureStore();
-  const { x: vpX, y: vpY, zoom } = useViewport();
+/**
+ * The text of a note. React does not control it: a new text from someone else would move the
+ * cursor, so it is written in only while nobody types here, and merged with what was typed.
+ */
+function NoteText({ note, canEdit }: { note: StickyNote; canEdit: boolean }) {
+  const updateNote = useArchitectureStore((s) => s.updateNote);
+  const ref = useRef<HTMLDivElement>(null);
+  /** The text in the element, before the edit that is being made. */
+  const shown = useRef('');
 
-  const notes = present.notes || storeNotes || [];
+  const show = () => {
+    if (!ref.current || ref.current.textContent === note.text) return;
+    ref.current.textContent = note.text;
+    shown.current = note.text;
+  };
+  useEffect(() => {
+    if (document.activeElement !== ref.current) show();
+  }, [note.text]);
+
+  return (
+    <div
+      ref={ref}
+      contentEditable={canEdit}
+      suppressContentEditableWarning
+      spellCheck={false}
+      onPointerDown={(e) => e.stopPropagation()}
+      onInput={(e) => {
+        const text = e.currentTarget.textContent ?? '';
+        updateNote(note.id, { text }, shown.current);
+        shown.current = text;
+      }}
+      onBlur={show}
+      className="min-h-[1.45em] px-3 pb-3 pt-0.5 outline-none break-words select-text"
+    />
+  );
+}
+
+function StickyNoteCard({ note }: { note: StickyNote }) {
+  const { updateNote, deleteNote, setDragging, canEdit } = useArchitectureStore();
+  const place = useArchitectureStore((s) => s.dragging[note.id]) ?? note;
+  const { getZoom } = useReactFlow();
+  const theme = NOTE_THEMES[note.color ?? 'yellow'] ?? NOTE_THEMES.yellow;
+
+  const startDrag = (e: React.PointerEvent) => {
+    if (!canEdit || (e.target as HTMLElement).closest('button')) return;
+    e.stopPropagation();
+    const start = { x: e.clientX, y: e.clientY };
+    const zoom = getZoom() || 1;
+    let position = { x: note.x, y: note.y };
+
+    const move = (ev: PointerEvent) => {
+      position = {
+        x: Math.round(note.x + (ev.clientX - start.x) / zoom),
+        y: Math.round(note.y + (ev.clientY - start.y) / zoom),
+      };
+      setDragging({ [note.id]: position });
+      liveChannel()?.setDrag({ [note.id]: position });
+    };
+    const end = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', end);
+      window.removeEventListener('pointercancel', end);
+      liveChannel()?.setDrag(null);
+      if (position.x !== note.x || position.y !== note.y) updateNote(note.id, position);
+      setDragging({ [note.id]: null });
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
+  };
+
+  return (
+    <div
+      style={{ left: place.x, top: place.y }}
+      className={`group/note pointer-events-auto absolute w-[190px] min-h-[108px] ${theme.bg} ${theme.text} rounded-lg shadow-[0_14px_28px_-14px_rgba(0,0,0,0.5)] text-[12.5px] leading-[1.45] transition-colors duration-150`}
+    >
+      <div
+        onPointerDown={startDrag}
+        className={`h-[22px] px-2 flex items-center justify-end relative ${canEdit ? 'cursor-grab active:cursor-grabbing' : ''}`}
+      >
+        <span className="absolute inset-0 flex items-center justify-center gap-[3px] pointer-events-none">
+          <span className={`w-[3px] h-[3px] rounded-full ${theme.dot}`} />
+          <span className={`w-[3px] h-[3px] rounded-full ${theme.dot}`} />
+          <span className={`w-[3px] h-[3px] rounded-full ${theme.dot}`} />
+        </span>
+        {canEdit && (
+          <button
+            type="button"
+            onClick={() => deleteNote(note.id)}
+            className="w-4 h-4 rounded-[5px] opacity-0 group-hover/note:opacity-60 hover:!opacity-100 hover:bg-black/10 flex items-center justify-center transition-opacity cursor-pointer"
+            title="Delete note"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-[11px] h-[11px]">
+              <path d="M6 6l12 12M18 6L6 18" />
+            </svg>
+          </button>
+        )}
+      </div>
+      <NoteText note={note} canEdit={canEdit} />
+    </div>
+  );
+}
+
+export function StickyNotesLayer({ onAddTable }: { onAddTable: () => void }) {
+  const notes = useArchitectureStore((s) => s.notes);
+  const canEdit = useArchitectureStore((s) => s.canEdit);
+  const { x: vpX, y: vpY, zoom } = useViewport();
 
   return (
     <>
@@ -94,92 +194,15 @@ export function StickyNotesLayer({ onAddTable }: { onAddTable: () => void }) {
         }}
         className="absolute inset-0 pointer-events-none z-20"
       >
-        {notes.map((note) => {
-          const colorKey: StickyNoteColor =
-            (note.color as StickyNoteColor) || 'yellow';
-          const theme = NOTE_THEMES[colorKey] || NOTE_THEMES.yellow;
-
-          return (
-            <div
-              key={note.id}
-              style={{ left: note.x, top: note.y }}
-              className={`group/note pointer-events-auto absolute w-[190px] min-h-[108px] ${theme.bg} ${theme.text} rounded-lg shadow-[0_14px_28px_-14px_rgba(0,0,0,0.5)] text-[12.5px] leading-[1.45] transition-colors duration-150`}
-            >
-              {/* Drag Handle + Delete */}
-              <div
-                onPointerDown={(e) => {
-                  if ((e.target as HTMLElement).closest('button')) return;
-                  e.stopPropagation();
-                  const startX = e.clientX;
-                  const startY = e.clientY;
-                  const origX = note.x;
-                  const origY = note.y;
-                  const currentZoom = zoom || 1;
-
-                  const move = (ev: PointerEvent) => {
-                    updateNote(note.id, {
-                      x: Math.round(origX + (ev.clientX - startX) / currentZoom),
-                      y: Math.round(origY + (ev.clientY - startY) / currentZoom),
-                    });
-                  };
-                  const up = () => {
-                    window.removeEventListener('pointermove', move);
-                    window.removeEventListener('pointerup', up);
-                  };
-                  window.addEventListener('pointermove', move);
-                  window.addEventListener('pointerup', up);
-                }}
-                className="h-[22px] px-2 cursor-grab active:cursor-grabbing flex items-center justify-end relative"
-              >
-                {/* Center Grip Dots */}
-                <span className="absolute inset-0 flex items-center justify-center gap-[3px] pointer-events-none">
-                  <span className={`w-[3px] h-[3px] rounded-full ${theme.dot}`} />
-                  <span className={`w-[3px] h-[3px] rounded-full ${theme.dot}`} />
-                  <span className={`w-[3px] h-[3px] rounded-full ${theme.dot}`} />
-                </span>
-
-                {/* Delete Note Button */}
-                <button
-                  type="button"
-                  onClick={() => deleteNote(note.id)}
-                  className="w-4 h-4 rounded-[5px] opacity-0 group-hover/note:opacity-60 hover:!opacity-100 hover:bg-black/10 flex items-center justify-center transition-opacity cursor-pointer"
-                  title="Delete note"
-                >
-                  <svg
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    className="w-[11px] h-[11px]"
-                  >
-                    <path d="M6 6l12 12M18 6L6 18" />
-                  </svg>
-                </button>
-              </div>
-
-              {/* Editable Note Body */}
-              <div
-                contentEditable
-                suppressContentEditableWarning
-                spellCheck={false}
-                onPointerDown={(e) => e.stopPropagation()}
-                onBlur={(e) =>
-                  updateNote(note.id, {
-                    text: e.currentTarget.textContent || '',
-                  })
-                }
-                className="px-3 pb-3 pt-0.5 outline-none break-words select-text"
-              >
-                {note.text}
-              </div>
-            </div>
-          );
-        })}
+        {notes.map((note) => (
+          <StickyNoteCard key={note.id} note={note} />
+        ))}
       </div>
 
       {/* Bottom-Center "+ Add table" Pill */}
       <button
         type="button"
+        hidden={!canEdit}
         onClick={onAddTable}
         className="absolute bottom-5 left-1/2 -translate-x-1/2 z-25 flex items-center gap-2 pl-3.5 pr-4 py-[9px] rounded-full bg-[#14161d] border border-white/[0.09] hover:border-[#e08a3c]/40 shadow-[0_10px_26px_-10px_rgba(0,0,0,0.6)] text-[13px] transition-colors cursor-pointer"
       >

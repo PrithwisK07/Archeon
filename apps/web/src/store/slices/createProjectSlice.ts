@@ -1,28 +1,49 @@
 import { StateCreator } from 'zustand';
-import type { ProjectSlice, StoreState } from '../types';
+import { mergeText } from '../../lib/collab/merge';
+import type { ChatMessage, Person, ProjectSlice, StoreState } from '../types';
 
-export const createProjectSlice: StateCreator<StoreState, [], [], ProjectSlice> = (set) => ({
+/** Typing is sent in small batches, so a fast typist does not send every key. */
+const TYPING_DELAY = 250;
+
+/** A chat message with its author, so everyone sees who asked. */
+export const signMessage = (message: Omit<ChatMessage, 'id' | 'author'>, me: Person | null): ChatMessage => ({
+  ...message,
+  id: crypto.randomUUID(),
+  author: me ? { id: me.id, name: me.name, color: me.color } : undefined,
+});
+
+export const createProjectSlice: StateCreator<StoreState, [], [], ProjectSlice> = (set, get) => ({
   customFiles: {},
   exportedRepoUrl: null,
   chatHistory: [],
+  me: null,
+  people: [],
+  canEdit: false,
 
-  setExportedRepoUrl: (url) => set({ exportedRepoUrl: url }),
+  setAccess: (people, me) => set({ people, me, canEdit: me.role !== 'viewer' }),
 
-  addChatMessage: (message) =>
-    set((state) => ({
-      chatHistory: [...state.chatHistory, { ...message, id: crypto.randomUUID() }],
-    })),
+  setExportedRepoUrl: (repoUrl) => get().change((document) => ({ ...document, repoUrl }), { undoable: false }),
 
-  updateCustomFile: (path, content) =>
-    set((state) =>
-      state.customFiles[path] === content
-        ? state
-        : { customFiles: { ...state.customFiles, [path]: content } }
+  addChatMessage: (message) => {
+    const { me, canEdit, change } = get();
+    if (!canEdit) return;
+    const added = signMessage(message, me);
+    change((document) => ({ ...document, chat: [...document.chat, added] }), { undoable: false });
+  },
+
+  updateCustomFile: (path, content, original) =>
+    get().change(
+      (document) => ({
+        ...document,
+        // Others may be typing in this file too. Until its first edit, everyone starts from the generated text.
+        files: { ...document.files, [path]: mergeText(original, content, document.files[path] ?? original) },
+      }),
+      { undoable: false, delay: TYPING_DELAY }
     ),
 
   resetCustomFile: (path) =>
-    set((state) => {
-      const { [path]: _, ...customFiles } = state.customFiles;
-      return { customFiles };
+    get().change((document) => {
+      const { [path]: _, ...files } = document.files;
+      return { ...document, files };
     }),
 });

@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import Editor from '@monaco-editor/react';
+import { mergeText } from '../../lib/collab/merge';
 import { stripSqlBodies } from '@zero-dollar/compiler';
 import { callApi } from '../../lib/api';
 import { exportedDesign } from '../../lib/exportedDesign';
@@ -19,7 +20,7 @@ const triggerEvent = (sql: string) =>
   /\bTRIGGER\s+\S+\s+((?:BEFORE|AFTER|INSTEAD\s+OF)\b[\s\S]*?)\s+ON\b/i.exec(stripSqlBodies(sql))?.[1].replace(/\s+/g, ' ');
 
 export function SqlRoutineView({ routine, onJumpToTable }: SqlRoutineViewProps) {
-  const { setActiveRoutineId, dispatch, showToast, present, addChatMessage } =
+  const { setActiveRoutineId, dispatch, showToast, present, addChatMessage, canEdit } =
     useArchitectureStore();
   
   const [copied, setCopied] = useState(false);
@@ -43,7 +44,18 @@ export function SqlRoutineView({ routine, onJumpToTable }: SqlRoutineViewProps) 
     isEditingRef.current = isEditing;
   }, [isEditing]);
 
+  // What the draft was started from.
+  const baseRef = useRef(routine);
   useEffect(() => {
+    const base = baseRef.current;
+    baseRef.current = routine;
+    if (isEditingRef.current && base.id === routine.id) {
+      // Someone else saved this routine meanwhile. Keep both changes in the draft.
+      setLocalName((draft) => (draft === base.name ? routine.name : draft));
+      setLocalSql((draft) => mergeText(base.sql, draft, routine.sql));
+      showToast('Someone else changed this routine. Their change is now in your draft.');
+      return;
+    }
     setLocalName(routine.name);
     setLocalSql(routine.sql);
     setSaveError(null);
@@ -210,7 +222,7 @@ export function SqlRoutineView({ routine, onJumpToTable }: SqlRoutineViewProps) 
               {isChecking ? 'Checking on PostgreSQL…' : 'Save Changes'}
             </button>
           </div>
-        ) : (
+        ) : canEdit && (
           <button
             type="button"
             onClick={() => setIsEditing(true)}
@@ -240,6 +252,7 @@ export function SqlRoutineView({ routine, onJumpToTable }: SqlRoutineViewProps) 
 
         <button
           type="button"
+          hidden={!canEdit}
           onClick={handleDelete}
           className="px-[10px] py-[7px] rounded-[7px] border border-white/[0.09] bg-white/[0.045] hover:bg-[#e0708f]/20 hover:border-[#e0708f]/40 text-[#e0708f] text-[13px] flex items-center justify-center cursor-pointer transition-colors"
           title="Delete custom routine"

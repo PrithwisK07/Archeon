@@ -1,4 +1,5 @@
 import type { Monaco } from '@monaco-editor/react';
+import { commonEnds } from './collab/patch';
 
 /** The packages are not installed in the browser, so these errors would be wrong: unknown module, unknown Node global. */
 const IGNORED_DIAGNOSTICS = [2307, 2503, 2580, 2591];
@@ -63,4 +64,20 @@ export function insertAtCursor(editor: CodeEditor, text: string): void {
   const { lineNumber, column } = cursor(editor);
   const range = { startLineNumber: lineNumber, startColumn: column, endLineNumber: lineNumber, endColumn: column };
   editor.executeEdits('ai-inline', [{ range, text, forceMoveMarkers: true }]);
+}
+
+interface TextModel {
+  getValue(): string;
+  getPositionAt(offset: number): Position;
+  applyEdits(edits: { range: object; text: string }[]): unknown;
+}
+
+/** Brings a model to `text` by changing only what differs, so the cursor and scroll position stay. */
+export function replaceText(model: TextModel, text: string): void {
+  const current = model.getValue();
+  if (current === text) return;
+  const { start, end } = commonEnds(current.length, text.length, (i, j) => current[i] === text[j]);
+  const [from, to] = [model.getPositionAt(start), model.getPositionAt(current.length - end)];
+  const range = { startLineNumber: from.lineNumber, startColumn: from.column, endLineNumber: to.lineNumber, endColumn: to.column };
+  model.applyEdits([{ range, text: text.slice(start, text.length - end) }]);
 }

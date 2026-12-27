@@ -2,6 +2,8 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useState, useRef, useEffect, useMemo } from 'react';
 import { findRequiredCycles, validateIR } from '@zero-dollar/ir-core';
+import { NameBadge } from '../collab/NameBadge';
+import { useAskingPeople } from '../../hooks/usePeople';
 import { useArchitectureStore } from '../../store/architectureStore';
 
 export interface CopilotDrawerProps {
@@ -11,7 +13,9 @@ export interface CopilotDrawerProps {
 
 export function CopilotDrawer({ onSubmit, isThinking }: CopilotDrawerProps) {
   const [input, setInput] = useState('');
-  const { present, chatHistory, isCopilotOpen, setIsCopilotOpen } = useArchitectureStore();
+  const { present, chatHistory, isCopilotOpen, setIsCopilotOpen, me, people, canEdit } = useArchitectureStore();
+  const asking = useAskingPeople();
+  const isShared = people.length > 1;
   const copilotBodyRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -21,7 +25,7 @@ export function CopilotDrawer({ onSubmit, isThinking }: CopilotDrawerProps) {
         behavior: 'smooth',
       });
     }
-  }, [chatHistory, isCopilotOpen, isThinking]);
+  }, [chatHistory, isCopilotOpen, isThinking, asking.length]);
 
   const handleSend = () => {
     const trimmed = input.trim();
@@ -70,7 +74,7 @@ export function CopilotDrawer({ onSubmit, isThinking }: CopilotDrawerProps) {
         </svg>
         <b className="text-[13px] font-semibold">Copilot</b>
         <span className="text-[11px] text-[#565766] ml-auto">
-          {isThinking ? 'synthesizing patch…' : 'watching your graph'}
+          {isThinking || asking.length > 0 ? 'synthesizing patch…' : 'watching your graph'}
         </span>
         <button
           type="button"
@@ -111,18 +115,26 @@ export function CopilotDrawer({ onSubmit, isThinking }: CopilotDrawerProps) {
             key={msg.id}
             className={`text-[12.5px] leading-[1.5] max-w-[92%] px-[11px] py-[9px] rounded-[10px] break-words ${
               msg.role === 'user'
-                ? 'bg-white/[0.045] border border-white/[0.09] self-end text-[#e8e8ee]'
+                ? `bg-white/[0.045] border border-white/[0.09] text-[#e8e8ee] ${!msg.author || msg.author.id === me?.id ? 'self-end' : 'self-start'}`
                 : msg.role === 'warn'
                 ? 'bg-[#e08a3c]/[0.08] border border-[#e08a3c]/25 self-start'
                 : 'bg-[#8b7ff0]/10 border border-[#8b7ff0]/20 self-start'
             }`}
           >
-            <b className={
-              msg.role === 'user' ? 'text-[#8a8b9a]' :
-              msg.role === 'warn' ? 'text-[#e08a3c]' : 'text-[#8b7ff0]'
-            }>
-              {msg.role === 'user' ? 'You' : msg.role === 'warn' ? 'Heads up' : 'Copilot'}
-            </b>
+            <span className="flex items-center gap-1.5">
+              {msg.role !== 'user' && (
+                <b className={msg.role === 'warn' ? 'text-[#e08a3c]' : 'text-[#8b7ff0]'}>
+                  {msg.role === 'warn' ? 'Heads up' : 'Copilot'}
+                </b>
+              )}
+              {msg.role === 'user' && !(isShared && msg.author) && <b className="text-[#8a8b9a]">You</b>}
+              {isShared && msg.author && (
+                <>
+                  {msg.role !== 'user' && <span className="text-[11px] text-[#8a8b9a]">to</span>}
+                  <NameBadge person={msg.author}>{msg.author.id === me?.id && ' (you)'}</NameBadge>
+                </>
+              )}
+            </span>
             <div className="mt-1.5 max-w-none text-[12.5px] leading-[1.55] text-[#dedee7] [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
               <ReactMarkdown
                 remarkPlugins={[remarkGfm]}
@@ -208,6 +220,17 @@ export function CopilotDrawer({ onSubmit, isThinking }: CopilotDrawerProps) {
           </div>
         ))}
 
+        {asking.map((person) => (
+          <div
+            key={person.id}
+            role="status"
+            className="flex items-center gap-2 self-start rounded-[10px] border border-[#8b7ff0]/20 bg-[#8b7ff0]/10 px-[11px] py-[9px] text-[12.5px] text-[#8a8b9a]"
+          >
+            <span className="h-3 w-3 flex-none animate-spin rounded-full border-2 border-[#8b7ff0] border-t-transparent" />
+            <NameBadge person={person} /> is asking Copilot…
+          </div>
+        ))}
+
         {isThinking && (
           <div className="text-[12.5px] leading-[1.5] max-w-[92%] px-[11px] py-[9px] rounded-[10px] bg-[#8b7ff0]/10 border border-[#8b7ff0]/20 self-start flex items-center gap-2 text-[#8a8b9a]">
             <div className="w-3 h-3 border-2 border-[#8b7ff0] border-t-transparent rounded-full animate-spin" />
@@ -227,8 +250,8 @@ export function CopilotDrawer({ onSubmit, isThinking }: CopilotDrawerProps) {
               handleSend();
             }
           }}
-          disabled={isThinking}
-          placeholder="Ask copilot to change the schema…"
+          disabled={isThinking || !canEdit}
+          placeholder={canEdit ? 'Ask copilot to change the schema…' : 'You have view-only access'}
           className="flex-1 h-[44px] bg-[#101219] border border-white/[0.09] focus:border-[#8b7ff0]/50 rounded-lg px-2.5 py-3 text-[#e8e8ee] text-[12.5px] outline-none disabled:opacity-50"
         />
         <button

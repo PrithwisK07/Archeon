@@ -6,12 +6,14 @@ import { createProjectSlice } from './slices/createProjectSlice';
 import { createDataEngineSlice } from './slices/createDataEngineSlice';
 import { createHistorySlice } from './slices/createHistorySlice';
 
-export const useArchitectureStore = create<StoreState>()((...a) => ({
+export const createArchitectureStore = () => create<StoreState>()((...a) => ({
   ...createUISlice(...a),
   ...createCanvasSlice(...a),
   ...createProjectSlice(...a),
   ...createDataEngineSlice(...a),
   ...createHistorySlice(...a),
 }));
+
+export const useArchitectureStore = createArchitectureStore();
 
 export * from './types'; 

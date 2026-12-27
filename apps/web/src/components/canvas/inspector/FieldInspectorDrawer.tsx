@@ -4,7 +4,7 @@ import { FieldRelations } from './FieldRelations';
 import { TableIndexes } from './TableIndexes';
 
 export function FieldInspectorDrawer() {
-  const { present, inspectorTarget, closeInspector } = useArchitectureStore();
+  const { present, inspectorTarget, closeInspector, canEdit } = useArchitectureStore();
 
   const inspectedEntity = inspectorTarget
     ? present.entities.find((e) => e.name === inspectorTarget.entityName)
@@ -23,7 +23,7 @@ export function FieldInspectorDrawer() {
       }`}
     >
       <div className="px-4 py-3.5 border-b border-white/[0.09] flex items-center gap-[9px]">
-        <b className="text-[13px] font-semibold">Edit field</b>
+        <b className="text-[13px] font-semibold">{canEdit ? 'Edit field' : 'Field'}</b>
         <span className="text-[11px] text-[#565766] font-mono ml-auto mr-1.5 truncate max-w-[140px]">
           {inspectorTarget ? `${inspectorTarget.entityName}.${inspectorTarget.fieldName}` : ''}
         </span>
@@ -38,9 +38,11 @@ export function FieldInspectorDrawer() {
 
       {inspectorTarget && inspectedEntity && inspectedField && (
         <div className="flex-1 overflow-y-auto p-4">
-          <FieldProperties entity={inspectedEntity} field={inspectedField} />
-          <FieldRelations entity={inspectedEntity} field={inspectedField} />
-          <TableIndexes entity={inspectedEntity} />
+          <fieldset disabled={!canEdit} className="contents">
+            <FieldProperties entity={inspectedEntity} field={inspectedField} />
+            <FieldRelations entity={inspectedEntity} field={inspectedField} />
+            <TableIndexes entity={inspectedEntity} />
+          </fieldset>
         </div>
       )}
     </div>

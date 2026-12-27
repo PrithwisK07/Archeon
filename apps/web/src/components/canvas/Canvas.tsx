@@ -1,21 +1,28 @@
 'use client';
 
 import { useState, useMemo, useCallback, useEffect } from 'react';
+import { useParams } from 'next/navigation';
 import ReactFlow, {
   Background,
   BackgroundVariant,
   useReactFlow,
   Connection,
   ReactFlowProvider,
+  type Node,
 } from 'reactflow';
 // @ts-ignore
 import 'reactflow/dist/style.css';
 import { useArchitectureStore } from '../../store/architectureStore';
+import { useLiveStore } from '../../store/liveStore';
+import { liveChannel } from '../../lib/collab/liveChannel';
+import type { UINodeData } from '../../lib/reactFlowAdapter';
 import { connectColumns } from '../../lib/connectColumns';
 import { newTableAction } from '../../lib/newTable';
 import { ReactFlowAdapter } from '../../lib/reactFlowAdapter';
 import { useCanvasShortcuts } from '../../hooks/useCanvasShortcuts';
 import { useAiArchitect } from '../../hooks/useAiArchitect';
+import { LiveCursors } from '../collab/LiveCursors';
+import { ShareDialog } from '../collab/ShareDialog';
 import { EntityNode } from './EntityNode';
 import { RelationEdge } from './RelationEdge';
 import { StudioTopbar } from './StudioTopbar';
@@ -33,7 +40,11 @@ import { GitHubExportModal } from '../modals/GitHubExportModal';
 const nodeTypes = { entityNode: EntityNode };
 const edgeTypes = { relationEdge: RelationEdge };
 
+const positionsOf = (dragged: Node<UINodeData>[]) =>
+  Object.fromEntries(dragged.map((node) => [node.data.entity.id!, node.position]));
+
 function CanvasInner() {
+  const { id: projectId } = useParams<{ id: string }>();
   const {
     present: currentIR,
     nodes,
@@ -49,16 +60,14 @@ function CanvasInner() {
     isApiPlaygroundOpen,
     canvasMode,
     toastMessage,
-    autoArrangeNodes,
-    
+    canEdit,
+    moveTables,
+    showToast,
   } = useArchitectureStore();
 
-  const { setCenter, getNode } = useReactFlow();
+  const { setCenter, getNode, screenToFlowPosition, getZoom } = useReactFlow();
+  const [isShareOpen, setIsShareOpen] = useState(false);
 
-  useEffect(() => {
-    autoArrangeNodes();
-  }, []);
-  
   // Attach custom hooks
   useCanvasShortcuts();
   const { submitPrompt, isGenerating } = useAiArchitect();
@@ -70,6 +79,7 @@ function CanvasInner() {
 
   useEffect(() => {
     const handleOpenSql = (e: any) => {
+      if (!useArchitectureStore.getState().canEdit) return;
       setSqlModal({
         isOpen: true,
         entityName: e.detail?.entityName || currentIR.entities[0]?.name || '',
@@ -125,6 +135,27 @@ function CanvasInner() {
     }, 60);
   };
 
+  // Others see which table is selected here, and where the pointer is.
+  const selectedId = nodes.find((node) => node.selected)?.data.entity.id ?? null;
+  useEffect(() => liveChannel()?.setPresence({ selected: selectedId }), [selectedId]);
+  useEffect(() => liveChannel()?.setPresence({ asking: isGenerating }), [isGenerating]);
+
+  const isCanvasShown = !isApiPlaygroundOpen && !activeTableName && !activeRoutineId && !isCodeOpen;
+  useEffect(() => {
+    if (!isCanvasShown) liveChannel()?.setCursor(null);
+  }, [isCanvasShown]);
+
+  const handleFindPerson = (clientId: string) => {
+    const { cursors, peers } = useLiveStore.getState();
+    const table = nodes.find((node) => node.data.entity.id === peers[clientId]?.selected);
+    const at = cursors[clientId] ?? table?.position;
+    if (!at) return showToast('They are not on the canvas right now.');
+    setIsCodeOpen(false);
+    setActiveTableName(null);
+    setActiveRoutineId(null);
+    setTimeout(() => setCenter(at.x, at.y, { zoom: getZoom(), duration: 400 }), 60);
+  };
+
   const activeRoutine = activeRoutineId ? currentIR.customSql?.find((r) => r.id === activeRoutineId) || null : null;
   const activeTableEntity = activeTableName ? currentIR.entities.find((e) => e.name === activeTableName) || null : null;
 
@@ -147,6 +178,8 @@ function CanvasInner() {
         }}
         onExportGitHub={() => setIsExportModalOpen(true)}
         isExporting={isExporting}
+        onShare={() => setIsShareOpen(true)}
+        onFindPerson={handleFindPerson}
       />
 
       <div className="relative flex-1 flex overflow-hidden w-full">
@@ -160,19 +193,33 @@ function CanvasInner() {
           ) : activeRoutine ? (
             <SqlRoutineView routine={activeRoutine} onJumpToTable={handleJumpToGraphNode} />
           ) : (
-            <>
+            <div
+              className="absolute inset-0"
+              onPointerMove={(e) => liveChannel()?.setCursor(screenToFlowPosition({ x: e.clientX, y: e.clientY }))}
+              onPointerLeave={() => liveChannel()?.setCursor(null)}
+            >
               <Toolbar />
               <ReactFlow
                 nodes={nodes}
                 edges={edges}
                 onNodesChange={onNodesChange}
                 onConnect={onConnect}
+                onNodeDrag={(_, __, dragged) => liveChannel()?.setDrag(positionsOf(dragged))}
+                onNodeDragStop={(_, __, dragged) => {
+                  liveChannel()?.setDrag(null);
+                  try {
+                    moveTables(positionsOf(dragged));
+                  } catch (error) {
+                    showToast(error instanceof Error ? error.message : 'The table could not be moved.');
+                  }
+                }}
+                nodesConnectable={canEdit}
                 isValidConnection={isValidConnection}
                 onPaneClick={() => closeInspector()}
                 nodeTypes={nodeTypes}
                 edgeTypes={edgeTypes}
                 panOnDrag={canvasMode === 'pan'}
-                nodesDraggable={canvasMode === 'select'}
+                nodesDraggable={canEdit && canvasMode === 'select'}
                 elementsSelectable={canvasMode === 'select'}
                 deleteKeyCode={null}
                 fitView
@@ -186,7 +233,8 @@ function CanvasInner() {
                 <Background variant={BackgroundVariant.Dots} gap={26} size={2.25} color="rgba(255, 255, 255, 0.09)" />
               </ReactFlow>
               <StickyNotesLayer onAddTable={handleAddTable} />
-            </>
+              <LiveCursors />
+            </div>
           )}
 
           <ChatConsole onSumbit={submitPrompt} isThinking={isGenerating} />
@@ -194,6 +242,7 @@ function CanvasInner() {
         </div>
       </div>
 
+      {isShareOpen && <ShareDialog projectId={projectId} onClose={() => setIsShareOpen(false)} />}
       <SqlGeneratorModal modalState={sqlModal} onClose={() => setSqlModal(null)} onChangeState={setSqlModal} />
       <GitHubExportModal isOpen={isExportModalOpen} onClose={() => setIsExportModalOpen(false)} isExporting={isExporting} setIsExporting={setIsExporting} />
 
