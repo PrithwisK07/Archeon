@@ -1,5 +1,6 @@
 import { Node } from 'reactflow';
 import type { CanonicalIR } from '@zero-dollar/ir-core';
+import type { Point } from './projectDocument';
 import { ReactFlowAdapter, UINodeData } from '../lib/reactFlowAdapter';
 import type { StickyNote, StickyNoteColor } from './types';
 
@@ -12,21 +13,23 @@ export const normalizeNotes = (rawNotes?: any[]): StickyNote[] =>
     color: (n?.color as StickyNoteColor) || 'yellow',
   }));
 
-export const syncUINodes = (newIR: CanonicalIR, currentNodes: Node<UINodeData>[]): Node<UINodeData>[] => {
-  const nodeMap = new Map(currentNodes.map((n) => [n.id, n]));
-  const generatedNodes = ReactFlowAdapter.generateNodes(newIR);
-
-  return generatedNodes.map((newNode) => {
-    const existingNode =
-      nodeMap.get(newNode.id) ??
-      // A renamed table has a new node ID but keeps its place.
-      currentNodes.find((n) => n.data.entity.id === newNode.data.entity.id);
-    return existingNode
-      ? {
-          ...newNode,
-          position: existingNode.position,
-          selected: existingNode.selected,
-        }
-      : newNode;
+/** The canvas nodes for a design, keeping what the canvas knows about each table. */
+export const syncUINodes = (
+  ir: CanonicalIR,
+  layout: Record<string, Point>,
+  dragging: Record<string, Point>,
+  currentNodes: Node<UINodeData>[]
+): Node<UINodeData>[] => {
+  // A renamed table has a new node ID, but the same table ID.
+  const current = new Map(currentNodes.map((n) => [n.data.entity.id, n]));
+  return ReactFlowAdapter.generateNodes(ir).map((node) => {
+    const id = node.data.entity.id!;
+    const existing = current.get(id);
+    return {
+      ...node,
+      position: existing?.dragging ? existing.position : (dragging[id] ?? layout[id] ?? node.position),
+      selected: existing?.selected,
+      dragging: existing?.dragging,
+    };
   });
 };

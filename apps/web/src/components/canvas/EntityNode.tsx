@@ -1,6 +1,7 @@
 import { memo, useState, useRef, useEffect } from 'react';
 import { Handle, Position, NodeProps } from 'reactflow';
 import type { UINodeData } from '../../lib/reactFlowAdapter';
+import { TablePresence } from '../collab/TablePresence';
 import { useArchitectureStore } from '../../store/architectureStore';
 import { primaryKeyOf, uniqueName, type Field } from '@zero-dollar/ir-core';
 
@@ -31,6 +32,7 @@ export const EntityNode = memo(({ data, selected, id }: NodeProps<UINodeData>) =
     present,
     openInspector,
     inspectorTarget,
+    canEdit,
   } = useArchitectureStore();
 
   const [editingEntity, setEditingEntity] = useState(false);
@@ -59,11 +61,16 @@ export const EntityNode = memo(({ data, selected, id }: NodeProps<UINodeData>) =
 
   const handleAddRow = (e: React.MouseEvent) => {
     e.stopPropagation();
-    const fieldName = uniqueName(`col_${entity.fields.length + 1}`, entity.fields.map((f) => f.name));
-    const added = dispatch({
-      action: 'ADD_FIELD',
-      targetEntity: entity.name,
-      payload: { name: fieldName, type: 'string', nullable: false, unique: false, isPrimaryKey: false },
+    let fieldName = '';
+    const added = dispatch((ir) => {
+      const current = ir.entities.find((e) => e.id === entity.id) ?? entity;
+      const names = current.fields.map((f) => f.name);
+      fieldName = uniqueName(`col_${names.length + 1}`, names);
+      return [{
+        action: 'ADD_FIELD',
+        targetEntity: current.name,
+        payload: { name: fieldName, type: 'string', nullable: false, unique: false, isPrimaryKey: false },
+      }];
     });
     if (added) openInspector(entity.name, fieldName);
   };
@@ -100,6 +107,8 @@ export const EntityNode = memo(({ data, selected, id }: NodeProps<UINodeData>) =
           : 'border border-white/[0.09] shadow-[0_10px_26px_-14px_rgba(0,0,0,0.5)] hover:-translate-y-[1px] hover:shadow-[0_14px_30px_-16px_rgba(0,0,0,0.55)]'
       }`}
     >
+      <TablePresence tableId={entity.id!} />
+
       {/* Node Header */}
       <div className="flex items-center gap-1.5 px-3 pt-[11px] pb-[10px] border-b border-white/[0.09] cursor-grab active:cursor-grabbing">
         <span
@@ -111,7 +120,7 @@ export const EntityNode = memo(({ data, selected, id }: NodeProps<UINodeData>) =
           className="flex-1 min-w-0 nodrag"
           onDoubleClick={(e) => {
             e.stopPropagation();
-            setEditingEntity(true);
+            if (canEdit) setEditingEntity(true);
           }}
         >
           {editingEntity ? (
@@ -128,7 +137,7 @@ export const EntityNode = memo(({ data, selected, id }: NodeProps<UINodeData>) =
           ) : (
             <span
               className="block text-[13px] font-semibold font-mono tracking-[0.2px] text-[#e8e8ee] truncate"
-              title="Double-click to rename table"
+              title={canEdit ? 'Double-click to rename table' : undefined}
             >
               {entity.name}
             </span>
@@ -166,7 +175,7 @@ export const EntityNode = memo(({ data, selected, id }: NodeProps<UINodeData>) =
             </svg>
             {attachedSnippets.length}
           </button>
-        ) : (
+        ) : canEdit && (
           <button
             type="button"
             onClick={(e) => {
@@ -192,7 +201,7 @@ export const EntityNode = memo(({ data, selected, id }: NodeProps<UINodeData>) =
         </span>
 
         {/* Delete Table Button */}
-        <button
+        {canEdit && <button
           type="button"
           onClick={handleDeleteEntity}
           title="Delete table"
@@ -207,7 +216,7 @@ export const EntityNode = memo(({ data, selected, id }: NodeProps<UINodeData>) =
           >
             <path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14" />
           </svg>
-        </button>
+        </button>}
       </div>
 
       {/* Fields List */}
@@ -332,13 +341,13 @@ export const EntityNode = memo(({ data, selected, id }: NodeProps<UINodeData>) =
         })}
 
         {/* Subtle Add Column Row on Card Hover */}
-        <button
+        {canEdit && <button
           type="button"
           onClick={handleAddRow}
           className="nodrag nopan mx-2 my-1 py-1 rounded-[6px] text-[10.5px] font-mono text-[#565766] hover:text-[#e08a3c] hover:bg-white/[0.03] opacity-0 group-hover/node:opacity-100 transition-all flex items-center justify-center gap-1 cursor-pointer"
         >
           <span>+</span> Add field
-        </button>
+        </button>}
       </div>
     </div>
   );

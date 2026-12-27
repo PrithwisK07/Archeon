@@ -19,6 +19,7 @@ export function Toolbar() {
     undo,
     redo,
     showToast,
+    canEdit,
   } = useArchitectureStore();
 
   const { fitView, setCenter, getNode } = useReactFlow();
@@ -31,7 +32,7 @@ export function Toolbar() {
   }, [searchOpen]);
 
   const handleAddTable = () =>
-    dispatch(newTableAction(present), 'New table added. Describe its fields to Copilot to fill it in.');
+    dispatch((ir) => [newTableAction(ir)], 'New table added. Describe its fields to Copilot to fill it in.');
 
   const handleDuplicate = () => {
     const selectedNode = nodes.find((n) => n.selected);
@@ -40,8 +41,13 @@ export function Toolbar() {
       return;
     }
 
-    const action = duplicateTableAction(present, selectedNode.id);
-    if (action) dispatch(action, 'Table duplicated.');
+    const { entity } = selectedNode.data;
+    dispatch((ir) => {
+      const current = ir.entities.find((e) => e.id === entity.id);
+      const action = current && duplicateTableAction(ir, current.name);
+      if (!action) throw new Error(`Table "${entity.name}" does not exist any more.`);
+      return [action];
+    }, 'Table duplicated.');
   };
 
   const handleDelete = () => {
@@ -122,14 +128,14 @@ export function Toolbar() {
           </svg>
         </button>
 
-        <button type="button" title="Add table" onClick={handleAddTable} className={railBtnClass()}>
+        <button type="button" title="Add table" hidden={!canEdit} onClick={handleAddTable} className={railBtnClass()}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" className="w-4 h-4">
             <rect x="4" y="4" width="16" height="16" rx="2.5" />
             <path d="M12 8v8M8 12h8" />
           </svg>
         </button>
 
-        <button type="button" title="Add note" onClick={addNote} className={railBtnClass()}>
+        <button type="button" title="Add note" hidden={!canEdit} onClick={addNote} className={railBtnClass()}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" className="w-4 h-4">
             <path d="M6 4h9l5 5v11H6z" />
             <path d="M15 4v5h5" />
@@ -138,7 +144,7 @@ export function Toolbar() {
 
         <div className="w-5 h-px bg-white/[0.09] my-[3px]" />
 
-        <button type="button" title="Auto-arrange" onClick={autoArrangeNodes} className={railBtnClass()}>
+        <button type="button" title="Auto-arrange" hidden={!canEdit} onClick={autoArrangeNodes} className={railBtnClass()}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" className="w-4 h-4">
             <rect x="3" y="3" width="7" height="7" rx="1.5" />
             <rect x="14" y="3" width="7" height="7" rx="1.5" />
@@ -147,34 +153,34 @@ export function Toolbar() {
           </svg>
         </button>
 
-        <button type="button" title="Duplicate table" onClick={handleDuplicate} className={railBtnClass()}>
+        <button type="button" title="Duplicate table" hidden={!canEdit} onClick={handleDuplicate} className={railBtnClass()}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" className="w-4 h-4">
             <rect x="8" y="8" width="12" height="12" rx="2" />
             <path d="M4 16V6a2 2 0 0 1 2-2h10" />
           </svg>
         </button>
 
-        <button type="button" title="Delete table" onClick={handleDelete} className={railBtnClass()}>
+        <button type="button" title="Delete table" hidden={!canEdit} onClick={handleDelete} className={railBtnClass()}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" className="w-4 h-4">
             <path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14" />
           </svg>
         </button>
 
-        <div className="w-5 h-px bg-white/[0.09] my-[3px]" />
+        <div hidden={!canEdit} className="w-5 h-px bg-white/[0.09] my-[3px]" />
 
-        <button type="button" title="Undo (Ctrl+Z)" onClick={undo} className={railBtnClass()}>
+        <button type="button" title="Undo (Ctrl+Z)" hidden={!canEdit} onClick={undo} className={railBtnClass()}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" className="w-4 h-4">
             <path d="M9 7 4 12l5 5M4 12h11a5 5 0 0 1 0 10h-1" />
           </svg>
         </button>
 
-        <button type="button" title="Redo (Ctrl+Shift+Z)" onClick={redo} className={railBtnClass()}>
+        <button type="button" title="Redo (Ctrl+Shift+Z)" hidden={!canEdit} onClick={redo} className={railBtnClass()}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" className="w-4 h-4">
             <path d="M15 7l5 5-5 5M20 12H9a5 5 0 0 0 0 10h1" />
           </svg>
         </button>
 
-        <div className="w-5 h-px bg-white/[0.09] my-[3px]" />
+        <div hidden={!canEdit} className="w-5 h-px bg-white/[0.09] my-[3px]" />
 
         <button
           type="button"

@@ -1,4 +1,5 @@
 import { useRouter } from 'next/navigation';
+import { PeopleBar } from '../collab/PeopleBar';
 import { useArchitectureStore } from '../../store/architectureStore';
 
 export interface StudioTopbarProps {
@@ -7,6 +8,8 @@ export interface StudioTopbarProps {
   onToggleCopilot: () => void;
   onExportGitHub: () => void;
   isExporting: boolean;
+  onShare: () => void;
+  onFindPerson: (clientId: string) => void;
 }
 
 export function StudioTopbar({
@@ -15,6 +18,8 @@ export function StudioTopbar({
   onToggleCopilot,
   onExportGitHub,
   isExporting,
+  onShare,
+  onFindPerson,
 }: StudioTopbarProps) {
   const router = useRouter();
   const {
@@ -24,6 +29,7 @@ export function StudioTopbar({
     isCopilotOpen,
     isApiPlaygroundOpen,
     setIsApiPlaygroundOpen,
+    canEdit,
   } = useArchitectureStore();
 
   return (
@@ -73,15 +79,21 @@ export function StudioTopbar({
             not saved, retrying…
           </span>
         )}
-        {syncStatus === 'conflict' && (
-          <span className="text-[#e0708f] flex items-center gap-[5px]">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#e0708f]" />
-            not saved: changed elsewhere
-          </span>
-        )}
       </div>
+      {!canEdit && (
+        <span className="rounded-full border border-white/[0.14] px-2 py-[2px] text-[11px] text-[#c9cad1]">View only</span>
+      )}
 
       <div className="flex-1" />
+
+      <PeopleBar onFind={onFindPerson} />
+      <button
+        type="button"
+        onClick={onShare}
+        className="px-[13px] py-[7px] rounded-[7px] border border-white/[0.09] bg-white/[0.045] hover:bg-white/[0.07] hover:border-white/[0.22] text-[13px] transition-all cursor-pointer"
+      >
+        Share
+      </button>
 
       {/* <> Code Overlay Toggle Button */}
       <button
@@ -154,7 +166,7 @@ export function StudioTopbar({
       <button
         type="button"
         onClick={onExportGitHub}
-        disabled={isExporting}
+        disabled={isExporting || !canEdit}
         className="px-[13px] py-[7px] rounded-[7px] text-[13px] font-semibold text-[#1a1206] bg-gradient-to-br from-[#e08a3c] to-[#c9692a] hover:brightness-110 disabled:opacity-50 flex items-center gap-[7px] transition-all cursor-pointer"
       >
         <svg viewBox="0 0 24 24" fill="currentColor" className="w-3.5 h-3.5">

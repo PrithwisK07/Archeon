@@ -1,8 +1,9 @@
 import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
+import { safeNextPath } from './lib/safePath';
 import { SUPABASE_KEY, SUPABASE_URL } from './lib/supabase/env';
 
-const PROTECTED = ['/dashboard', '/editor'];
+const PROTECTED = ['/dashboard', '/editor', '/join'];
 
 export async function middleware(request: NextRequest) {
   let response = NextResponse.next({ request });
@@ -21,22 +22,19 @@ export async function middleware(request: NextRequest) {
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  const { pathname } = request.nextUrl;
+  const { pathname, search, searchParams } = request.nextUrl;
 
   const redirectTo = (path: string) => {
-    const url = request.nextUrl.clone();
-    url.pathname = path;
-    url.search = '';
-    const redirect = NextResponse.redirect(url);
+    const redirect = NextResponse.redirect(new URL(path, request.nextUrl));
     // Keep any session cookies refreshed above, or the next request is signed out.
     response.cookies.getAll().forEach((cookie) => redirect.cookies.set(cookie));
     return redirect;
   };
 
   if (!user && PROTECTED.some((p) => pathname === p || pathname.startsWith(`${p}/`))) {
-    return redirectTo('/login');
+    return redirectTo(`/login?next=${encodeURIComponent(pathname + search)}`);
   }
-  if (user && pathname === '/login') return redirectTo('/dashboard');
+  if (user && pathname === '/login') return redirectTo(safeNextPath(searchParams.get('next')));
   return response;
 }
 

@@ -28,10 +28,12 @@ export function FieldProperties({ entity, field }: { entity: Entity; field: Fiel
     field.defaultValue !== undefined && field.defaultValue !== null ? String(field.defaultValue) : ''
   );
 
+  // By value: the field object is new after every change to the project, and an unrelated one
+  // by someone else must not replace what is being typed here.
+  useEffect(() => setLocalFieldName(field.name), [entity.id, field.id, field.name]);
   useEffect(() => {
-    setLocalFieldName(field.name);
     setLocalDefaultVal(field.defaultValue !== undefined && field.defaultValue !== null ? String(field.defaultValue) : '');
-  }, [field]);
+  }, [entity.id, field.id, field.defaultValue]);
 
   const commitFieldRename = () => {
     const clean = localFieldName.trim().replace(/[^a-zA-Z0-9_]/g, '_');

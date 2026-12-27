@@ -1,4 +1,5 @@
 import type { CanonicalIR } from '@zero-dollar/ir-core';
+import { sameJson } from './collab/patch';
 
 /** What `after` no longer has. IDs survive renames, so a rename is not a removal. */
 export function removedParts(before: CanonicalIR, after: CanonicalIR): string[] {
@@ -42,3 +43,13 @@ export function changedParts(before: CanonicalIR, after: CanonicalIR): string[] 
   if (sql(before) !== sql(after)) parts.push('update SQL routines');
   return parts;
 }
+
+/** IDs of the tables in `after` that are new or look different, for pointing them out. */
+export const changedTableIds = (before: CanonicalIR, after: CanonicalIR): string[] =>
+  after.entities
+    .filter((table) => {
+      const old = before.entities.find((e) => e.id === table.id);
+      const shape = ({ seedData: _, ...rest }: CanonicalIR['entities'][number]) => rest;
+      return !old || !sameJson(shape(old), shape(table));
+    })
+    .map((table) => table.id!);

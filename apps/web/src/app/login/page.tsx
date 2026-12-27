@@ -2,7 +2,12 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { safeNextPath } from '../../lib/safePath';
 import { getSupabase } from '../../lib/supabase/client';
+
+/** Where the user was going, such as a share link, when they were asked to sign in. */
+const nextPath = () => safeNextPath(new URLSearchParams(window.location.search).get('next'));
+const callbackUrl = () => `${window.location.origin}/auth/callback?next=${encodeURIComponent(nextPath())}`;
 
 export default function Login() {
   const [mode, setMode] = useState<"login" | "signup">("login");
@@ -31,13 +36,13 @@ export default function Login() {
         : await getSupabase().auth.signUp({
             email,
             password,
-            options: { data: { full_name: fullName } },
+            options: { data: { full_name: fullName }, emailRedirectTo: callbackUrl() },
           });
 
     setLoading(false);
 
     if (error) showToast(error.message);
-    else router.push("/dashboard");
+    else router.push(nextPath());
   };
 
   const handleGitHubAuth = async () => {
@@ -48,7 +53,7 @@ export default function Login() {
       options: {
         // Request `repo` scope so we can create repos & push commits directly later
         scopes: "repo read:user user:email",
-        redirectTo: `${window.location.origin}/auth/callback?next=/dashboard`,
+        redirectTo: callbackUrl(),
       },
     });
 

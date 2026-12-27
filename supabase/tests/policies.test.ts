@@ -1,21 +1,13 @@
-import { readFileSync } from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { SUPABASE_STUB, migrations, runAs } from './supabaseStub';
 
 const ALICE = '00000000-0000-4000-8000-00000000000a';
 const BOB = '00000000-0000-4000-8000-00000000000b';
-const migration = (name: string) =>
-  readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8');
 
-/** The parts of Supabase that the migrations rely on. */
-const SUPABASE_STUB = `
-  create role anon; create role authenticated;
-  create schema auth;
-  create table auth.users (id uuid primary key, raw_user_meta_data jsonb);
-  create function auth.uid() returns uuid language sql stable
-    as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
-  grant usage on schema auth, public to anon, authenticated;
-  insert into auth.users values
+/** Users as they were before the migrations. */
+const USERS = `
+  insert into auth.users (id, raw_user_meta_data) values
     ('${ALICE}', '{"github_token":"gho_secret","github_username":"alice","full_name":"Alice"}'),
     ('${BOB}', '{}');
 `;
@@ -33,20 +25,13 @@ const LEGACY = `
 
 let db: PGlite;
 
-async function as<T = Record<string, unknown>>(user: string | null, sql: string): Promise<T[]> {
-  return db.transaction(async (tx) => {
-    await tx.exec(`set local role ${user ? 'authenticated' : 'anon'};
-      set local request.jwt.claim.sub = '${user ?? ''}';`);
-    return (await tx.query<T>(sql)).rows;
-  });
-}
+const as = <T = Record<string, unknown>>(user: string | null, sql: string) => runAs<T>(db, user, sql);
 
 beforeAll(async () => {
   db = new PGlite();
-  await db.exec(SUPABASE_STUB + LEGACY);
+  await db.exec(SUPABASE_STUB + USERS + LEGACY);
   for (let run = 0; run < 2; run++) {
-    await db.exec(migration('20261227000000_secure_projects.sql'));
-    await db.exec(migration('20261227000100_ai_usage_limits.sql'));
+    for (const sql of migrations()) await db.exec(sql);
   }
 });
 
@@ -54,7 +39,7 @@ describe('project access', () => {
   it('keeps existing projects and removes the permissive policy', async () => {
     expect(await as(ALICE, 'select name from projects')).toEqual([{ name: 'legacy' }]);
     const { rows } = await db.query(`select policyname from pg_policies where tablename = 'projects'`);
-    expect(rows).toHaveLength(4);
+    expect(rows).toHaveLength(5);
   });
 
   it('hides a project from other users and from signed-out visitors', async () => {
@@ -86,7 +71,7 @@ describe('project revisions', () => {
     );
     expect(revision).toBe(0);
     const save = (name: string) =>
-      as(ALICE, `update projects set name = '${name}' where id = '${id}' and revision = 0 returning revision`);
+      as(ALICE, `update projects set chat_history = '["${name}"]' where id = '${id}' and revision = 0 returning revision`);
     expect(await save('first tab')).toEqual([{ revision: 1 }]);
     expect(await save('second tab')).toEqual([]);
   });

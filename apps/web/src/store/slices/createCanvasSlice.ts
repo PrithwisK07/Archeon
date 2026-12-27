@@ -1,96 +1,92 @@
-import { StateCreator } from "zustand";
-import { applyNodeChanges } from "reactflow";
-import type { CanonicalIR } from "@zero-dollar/ir-core";
-import { StoreState, CanvasSlice, StickyNote, StickyNoteColor } from "../types";
-import { normalizeNotes } from "../utils";
+import { StateCreator } from 'zustand';
+import { applyNodeChanges } from 'reactflow';
+import type { CanonicalIR } from '@zero-dollar/ir-core';
+import { mergeText } from '../../lib/collab/merge';
+import { gridPosition } from '../projectDocument';
+import type { CanvasSlice, StickyNote, StickyNoteColor, StoreState } from '../types';
 
-export const createCanvasSlice: StateCreator<
-  StoreState,
-  [],
-  [],
-  CanvasSlice
-> = (set, get) => ({
-  nodes: [],
-  canvasMode: "select",
-  notes: [],
+const NOTE_COLORS: StickyNoteColor[] = ['yellow', 'amber', 'rose', 'violet', 'cyan', 'lime'];
 
-  setCanvasMode: (mode) => set({ canvasMode: mode }),
+export const createCanvasSlice: StateCreator<StoreState, [], [], CanvasSlice> = (set, get) => {
+  const changeNotes = (edit: (notes: StickyNote[]) => StickyNote[], delay?: number) => {
+    try {
+      get().change((document) => ({ ...document, ir: { ...document.ir, notes: edit(document.ir.notes ?? []) } as CanonicalIR }), { delay });
+      return true;
+    } catch (error) {
+      get().showToast(error instanceof Error ? error.message : 'That change was not possible.');
+      return false;
+    }
+  };
 
-  addNote: () => {
-    const { present, showToast } = get();
-    const palette: StickyNoteColor[] = [
-      "yellow",
-      "amber",
-      "rose",
-      "violet",
-      "cyan",
-      "lime",
-    ];
-    const currentNotes = normalizeNotes(present.notes);
-    const nextColor = palette[currentNotes.length % palette.length];
+  return {
+    nodes: [],
+    canvasMode: 'select',
+    notes: [],
+    dragging: {},
 
-    const newNote: StickyNote = {
-      id: `note_${Date.now()}`,
-      x: 220 + Math.round(Math.random() * 80),
-      y: 160 + Math.round(Math.random() * 80),
-      text: "New note — click to edit",
-      color: nextColor,
-    };
+    setCanvasMode: (mode) => set({ canvasMode: mode }),
 
-    const nextNotes: StickyNote[] = [...currentNotes, newNote];
-    const newIR: CanonicalIR = { ...present, notes: nextNotes as any };
+    addNote: () => {
+      const note = {
+        id: `note_${crypto.randomUUID()}`,
+        x: 220 + Math.round(Math.random() * 80),
+        y: 160 + Math.round(Math.random() * 80),
+        text: 'New note — click to edit',
+      };
+      if (changeNotes((notes) => [...notes, { ...note, color: NOTE_COLORS[notes.length % NOTE_COLORS.length] }])) {
+        get().showToast('Note added to canvas');
+      }
+    },
 
-    set({
-      present: newIR,
-      notes: nextNotes,
-    });
-    showToast("Note added to canvas");
-  },
+    updateNote: (id, { text, ...patch }, original = '') => {
+      changeNotes(
+        (notes) =>
+          notes.map((n) => (n.id === id ? { ...n, ...patch, text: text === undefined ? n.text : mergeText(original, text, n.text) } : n)),
+        text === undefined ? 0 : 250
+      );
+    },
 
-  updateNote: (id, patch) => {
-    const { present } = get();
-    const currentNotes = normalizeNotes(present.notes);
-    const nextNotes: StickyNote[] = currentNotes.map((n) =>
-      n.id === id ? { ...n, ...patch } : n,
-    );
-    const newIR: CanonicalIR = { ...present, notes: nextNotes as any };
+    deleteNote: (id) => {
+      if (changeNotes((notes) => notes.filter((n) => n.id !== id))) get().showToast('Note deleted');
+    },
 
-    set({
-      present: newIR,
-      notes: nextNotes,
-    });
-  },
+    autoArrangeNodes: () => {
+      const { change, showToast } = get();
+      try {
+        change((document) => ({
+          ...document,
+          layout: Object.fromEntries(document.ir.entities.map((e, i) => [e.id, gridPosition(i)])),
+        }));
+        showToast('Tables auto-arranged');
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : 'That change was not possible.');
+      }
+    },
 
-  deleteNote: (id) => {
-    const { present, showToast } = get();
-    const currentNotes = normalizeNotes(present.notes);
-    const nextNotes: StickyNote[] = currentNotes.filter((n) => n.id !== id);
-    const newIR: CanonicalIR = { ...present, notes: nextNotes as any };
+    onNodesChange: (changes) => set({ nodes: applyNodeChanges(changes, get().nodes) }),
 
-    set({
-      present: newIR,
-      notes: nextNotes,
-    });
-    showToast("Note deleted");
-  },
+    setDragging: (positions) =>
+      set((state) => {
+        const dragging = { ...state.dragging };
+        for (const [id, position] of Object.entries(positions)) {
+          if (position) dragging[id] = position;
+          else delete dragging[id];
+        }
+        return {
+          dragging,
+          nodes: state.nodes.map((node) => {
+            const id = node.data.entity.id!;
+            // Whoever holds the table here decides where it is until they let go.
+            if (!(id in positions) || node.dragging) return node;
+            return { ...node, position: dragging[id] ?? state.layout[id] ?? node.position };
+          }),
+        };
+      }),
 
-  autoArrangeNodes: () => {
-    const cols = 3,
-      gapX = 360,
-      gapY = 300;
-    set((state) => ({
-      nodes: state.nodes.map((node, i) => ({
-        ...node,
-        position: {
-          x: 140 + (i % cols) * gapX,
-          y: 60 + Math.floor(i / cols) * gapY,
-        },
-      })),
-    }));
-    get().showToast("Tables auto-arranged");
-  },
-
-  onNodesChange: (changes) => {
-    set({ nodes: applyNodeChanges(changes, get().nodes) });
-  },
-});
+    moveTables: (positions) =>
+      get().change((document) => {
+        const known = Object.entries(positions).filter(([id]) => document.ir.entities.some((e) => e.id === id));
+        return { ...document, layout: { ...document.layout, ...Object.fromEntries(known) } };
+      }),
+  };
+};

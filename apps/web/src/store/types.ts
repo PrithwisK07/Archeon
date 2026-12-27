@@ -1,12 +1,25 @@
 import type { CanonicalIR, SchemaAction, StickyNote, StickyNoteColor } from '@zero-dollar/ir-core';
 import type { Node, NodeChange } from 'reactflow';
 import type { UINodeData } from '../lib/reactFlowAdapter';
-import type { SaveStatus } from '../lib/persistence/autosaver';
+import type { Edit, SyncEngine, SyncStatus } from '../lib/collab/syncEngine';
+import type { Point, ProjectDocument, ReadyDocument } from './projectDocument';
+
+export type ProjectRole = 'owner' | 'editor' | 'viewer';
+
+/** Someone with access to the project. The database assigns the colour, so it is the same for everyone. */
+export interface Person {
+  id: string;
+  name: string;
+  color: number;
+  role: ProjectRole;
+}
 
 export interface ChatMessage {
   id: string;
   role: 'user' | 'ai' | 'warn';
   content: string;
+  /** Who wrote it, or for Copilot's messages who asked. Missing in older messages. */
+  author?: Pick<Person, 'id' | 'name' | 'color'>;
 }
 
 export type { StickyNote, StickyNoteColor };
@@ -34,31 +47,43 @@ export interface UISlice {
   showToast: (msg: string) => void;
 }
 
-export interface LoadedProject {
-  ir: CanonicalIR | null;
-  chatHistory: ChatMessage[] | null;
-  customFiles: Record<string, string> | null;
-  repoUrl: string | null;
-  name: string | null;
-}
+/** Actions, or a function that makes them for the current design, for example with a name that is free. */
+export type ActionSource = SchemaAction[] | ((ir: CanonicalIR) => SchemaAction[]);
+
+export type Session = SyncEngine<ProjectDocument>;
 
 export interface HistorySlice {
   projectName: string;
-  past: CanonicalIR[];
+  /** Your own steps. Others' changes are never undone from here. */
+  past: Step[];
+  future: Step[];
   present: CanonicalIR;
-  future: CanonicalIR[];
-  syncStatus: SaveStatus;
-  setSyncStatus: (status: SaveStatus) => void;
+  layout: ProjectDocument['layout'];
+  syncStatus: SyncStatus;
+  setSyncStatus: (status: SyncStatus) => void;
+  session: Session | null;
   /** Replaces everything that belongs to a project, so nothing leaks from the last one. */
-  loadProjectState: (project: LoadedProject) => void;
-  /** Makes `ir` the current state and adds an undo step. */
-  commit: (ir: CanonicalIR) => void;
+  startSession: (session: Session, name: string) => void;
+  /** Shows the shared document. Called by the session after every change, whoever made it. */
+  showDocument: (document: ProjectDocument) => void;
+  /**
+   * The only way shared state changes. `edit` runs now, and again if someone else's change
+   * arrives first, so it must work from the document it is given. Throws if it is refused.
+   */
+  change: (edit: Edit<ReadyDocument>, options?: { undoable?: boolean; delay?: number }) => void;
+  /** `change` for edits to the design alone. */
+  changeDesign: (edit: Edit<CanonicalIR>) => void;
   /** Applies schema actions as one step. Throws, changing nothing, if any is refused. */
-  applySchema: (actions: SchemaAction[]) => string[];
+  applySchema: (actions: ActionSource) => string[];
   undo: () => void;
   redo: () => void;
   /** `applySchema` for buttons: shows `success` or the reason it failed, and returns which. */
-  dispatch: (actions: SchemaAction | SchemaAction[], success?: string) => boolean;
+  dispatch: (actions: SchemaAction | ActionSource, success?: string) => boolean;
+}
+
+export interface Step {
+  before: ReadyDocument;
+  after: ReadyDocument;
 }
 
 export interface CanvasSlice {
@@ -67,10 +92,16 @@ export interface CanvasSlice {
   setCanvasMode: (mode: 'select' | 'pan') => void;
   notes: StickyNote[];
   addNote: () => void;
-  updateNote: (id: string, patch: Partial<StickyNote>) => void;
+  /** `original` is the text that was edited to get `patch.text`. */
+  updateNote: (id: string, patch: Partial<StickyNote>, original?: string) => void;
   deleteNote: (id: string) => void;
   autoArrangeNodes: () => void;
   onNodesChange: (changes: NodeChange[]) => void;
+  /** Tables and notes that someone is dragging right now, by table ID or note ID. */
+  dragging: Record<string, Point>;
+  setDragging: (positions: Record<string, Point | null>) => void;
+  /** Stores where tables were dropped. */
+  moveTables: (positions: Record<string, Point>) => void;
 }
 
 export interface DataEngineSlice {
@@ -88,8 +119,13 @@ export interface ProjectSlice {
   exportedRepoUrl: string | null;
   chatHistory: ChatMessage[];
   setExportedRepoUrl: (url: string | null) => void;
-  addChatMessage: (message: Omit<ChatMessage, 'id'>) => void;
-  updateCustomFile: (path: string, content: string) => void;
+  addChatMessage: (message: Omit<ChatMessage, 'id' | 'author'>) => void;
+  me: Person | null;
+  people: Person[];
+  canEdit: boolean;
+  setAccess: (people: Person[], me: Person) => void;
+  /** `original` is the text that was edited to get `content`. */
+  updateCustomFile: (path: string, content: string, original: string) => void;
   /** Goes back to the generated version. */
   resetCustomFile: (path: string) => void;
 }

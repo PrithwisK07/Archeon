@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useArchitectureStore } from '../../store/architectureStore';
-import { handleApiRequest, primaryKeyOf } from '@zero-dollar/ir-core';
+import { handleApiRequest, primaryKeyOf, type ApiRequest, type RowEnvironment } from '@zero-dollar/ir-core';
 import { rowKey } from '../../lib/columnLinks';
 import {
   ActiveReqTab,
@@ -20,11 +20,21 @@ import { PlaygroundParamsTab } from './playground/PlaygroundParamsTab';
 import { PlaygroundBodyTab } from './playground/PlaygroundBodyTab';
 import { PlaygroundResponsePanel } from './playground/PlaygroundResponsePanel';
 
+/** Gives a request the same time and new IDs every time it runs, so what is stored is what was shown. */
+function repeatableEnvironment(): () => RowEnvironment {
+  const now = new Date().toISOString();
+  const ids: string[] = [];
+  return () => {
+    let next = 0;
+    return { now: () => now, uuid: () => (ids[next++] ??= crypto.randomUUID()) };
+  };
+}
+
 export function ApiPlaygroundView() {
   const {
     present,
     setIsApiPlaygroundOpen,
-    commit,
+    changeDesign,
     showToast,
   } = useArchitectureStore();
 
@@ -151,7 +161,7 @@ export function ApiPlaygroundView() {
         return;
       }
     }
-    const response = handleApiRequest(present, {
+    const request: ApiRequest = {
       method: activeMeta.verb as 'GET' | 'POST' | 'PUT' | 'DELETE',
       table: targetEntity.name,
       key: hasAnyIdInUrl ? pathIdParam.trim() : undefined,
@@ -160,8 +170,22 @@ export function ApiPlaygroundView() {
       ),
       body: requestBody,
       isAdmin,
-    });
-    commit(response.ir);
+    };
+    const environment = repeatableEnvironment();
+    const response = handleApiRequest(present, request, environment());
+    if (response.ir !== present) {
+      try {
+        changeDesign((ir) => {
+          // If someone else's change comes first, the request has to succeed after it too.
+          const again = handleApiRequest(ir, request, environment());
+          if (again.status >= 400) throw new Error(`${request.method} ${liveUrlPreview} answered ${again.status}.`);
+          return again.ir;
+        });
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : 'That change was not possible.');
+        return;
+      }
+    }
     const text = JSON.stringify(response.body, null, 2);
     setResponseState({
       status: response.status,

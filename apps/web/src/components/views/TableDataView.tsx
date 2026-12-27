@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useArchitectureStore } from '../../store/architectureStore';
 import { findRowIssues, type CanonicalIR, type Entity, type Field } from '@zero-dollar/ir-core';
+import { rowReference } from '../../lib/rowReference';
 import { columnLinksOf } from '../../lib/columnLinks';
 
 const PG_DISPLAY_TYPES: Record<Field['type'], string> = {
@@ -37,12 +38,21 @@ export function TableDataView({ entity, onJumpToGraph }: TableDataViewProps) {
     deleteTableRow,
     clearTableData,
     repairTableRows,
+    canEdit,
   } = useArchitectureStore();
 
   const [editingCell, setEditingCell] = useState<{
-    rowIndex: number;
+    /** Finds the row again when others add or delete rows above it. */
+    find: (ir: CanonicalIR) => number;
     fieldName: string;
   } | null>(null);
+  const editingRow = useMemo(() => {
+    try {
+      return editingCell ? editingCell.find(present) : -1;
+    } catch {
+      return -1;
+    }
+  }, [editingCell, present]);
 
   const rows = entity.seedData || [];
 
@@ -54,14 +64,15 @@ export function TableDataView({ entity, onJumpToGraph }: TableDataViewProps) {
   const invalidRows = new Set(issues.map((issue) => issue.row)).size;
 
   const startEditing = (rowIndex: number, fieldName: string, text: string) => {
+    if (!canEdit) return;
     setDraft(text);
-    setEditingCell({ rowIndex, fieldName });
+    setEditingCell({ find: rowReference(present, entity.name, rowIndex), fieldName });
   };
 
   /** Saves once editing ends. A refused value is explained in a toast and the old one stays. */
   const finishEditing = (save: boolean, original: string) => {
     if (editingCell && save && draft !== original) {
-      updateTableRow(entity.name, editingCell.rowIndex, editingCell.fieldName, draft);
+      updateTableRow(entity.name, editingRow, editingCell.fieldName, draft);
     }
     setEditingCell(null);
   };
@@ -105,6 +116,7 @@ export function TableDataView({ entity, onJumpToGraph }: TableDataViewProps) {
 
         <div className="flex-1" />
 
+        <fieldset disabled={!canEdit} className={canEdit ? 'contents' : 'hidden'}>
         {/* Seed data */}
         <button
           type="button"
@@ -159,9 +171,10 @@ export function TableDataView({ entity, onJumpToGraph }: TableDataViewProps) {
           </svg>
           Clear data
         </button>
+        </fieldset>
       </div>
 
-      {invalidRows > 0 && (
+      {canEdit && invalidRows > 0 && (
         <div role="status" className="px-5 py-2.5 border-b border-[#e08a3c]/25 bg-[#e08a3c]/[0.08] flex items-center gap-3 text-[12px]">
           <span className="text-[#e8e8ee]">
             {invalidRows} {invalidRows === 1 ? 'row does' : 'rows do'} not fit the current schema. Row{' '}
@@ -187,6 +200,7 @@ export function TableDataView({ entity, onJumpToGraph }: TableDataViewProps) {
             </p>
             <button
               type="button"
+              hidden={!canEdit}
               onClick={() => seedTableData(entity.name, 10)}
               className="px-4 py-2.5 rounded-[8px] text-[13px] font-semibold text-[#1a1206] bg-gradient-to-br from-[#e08a3c] to-[#c9692a] hover:brightness-110 cursor-pointer transition-all"
             >
@@ -218,6 +232,7 @@ export function TableDataView({ entity, onJumpToGraph }: TableDataViewProps) {
                     <td className="w-12 py-2.5 px-3 text-center">
                       <button
                         type="button"
+                        hidden={!canEdit}
                         onClick={() => deleteTableRow(entity.name, rowIdx)}
                         className="w-5 h-5 rounded text-[#565766] hover:text-[#e0708f] opacity-60 group-hover/row:opacity-100 flex items-center justify-center text-xs cursor-pointer"
                         title="Delete row"
@@ -228,7 +243,7 @@ export function TableDataView({ entity, onJumpToGraph }: TableDataViewProps) {
 
                     {entity.fields.map((field) => {
                       const isEditing =
-                        editingCell?.rowIndex === rowIdx &&
+                        editingRow === rowIdx &&
                         editingCell?.fieldName === field.name;
                       const value = row[field.name];
                       const cellVal =
