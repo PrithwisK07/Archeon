@@ -52,6 +52,15 @@ export const METHODS_ORDER: EndpointMethod[] = [
   'DELETE',
 ];
 
+export const STATUS_TEXT: Record<number, string> = {
+  200: 'OK',
+  201: 'Created',
+  400: 'Bad Request',
+  403: 'Forbidden',
+  404: 'Not Found',
+  409: 'Conflict',
+};
+
 export function formatByteSize(str: string): string {
   const bytes = new Blob([str]).size;
   if (bytes < 1024) return `${bytes} B`;
@@ -81,7 +90,7 @@ export function getEndpointMeta(entityName: string, methodType: EndpointMethod) 
       return {
         verb: 'DELETE',
         path: `${base}/{id}`,
-        desc: `Delete a ${entityName} record (enforces FK RESTRICT / CASCADE)`,
+        desc: `Delete a ${entityName} record and apply its delete rules`,
       };
   }
 }

@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { useReactFlow } from 'reactflow';
+import { duplicateTableAction, newTableAction } from '../../lib/newTable';
 import { useArchitectureStore } from '../../store/architectureStore';
 
 export { SchemaExplorer } from './SchemaExplorer';
@@ -8,7 +9,7 @@ export function Toolbar() {
   const {
     present,
     nodes,
-    dispatchManualAction,
+    dispatch,
     isExplorerOpen,
     setIsExplorerOpen,
     canvasMode,
@@ -29,26 +30,8 @@ export function Toolbar() {
     if (searchOpen) searchInputRef.current?.focus();
   }, [searchOpen]);
 
-  const handleAddTable = () => {
-    let idx = present.entities.length + 1;
-    let tableName = `table_${idx}`;
-    while (present.entities.some((e) => e.name === tableName)) {
-      idx++;
-      tableName = `table_${idx}`;
-    }
-
-    dispatchManualAction({
-      action: 'ADD_ENTITY',
-      payload: {
-        name: tableName,
-        fields: [
-          { name: 'id', type: 'uuid', nullable: false, unique: true, isPrimaryKey: true },
-          { name: 'created_at', type: 'datetime', nullable: false, unique: false },
-        ],
-      },
-    });
-    showToast('New table added — describe its fields to Copilot to fill it in');
-  };
+  const handleAddTable = () =>
+    dispatch(newTableAction(present), 'New table added. Describe its fields to Copilot to fill it in.');
 
   const handleDuplicate = () => {
     const selectedNode = nodes.find((n) => n.selected);
@@ -57,23 +40,8 @@ export function Toolbar() {
       return;
     }
 
-    const srcEntity = selectedNode.data.entity;
-    const base = srcEntity.name.replace(/_copy\d*$/, '');
-    let i = 1;
-    let newName = `${base}_copy`;
-    while (present.entities.some((e) => e.name === newName)) {
-      i++;
-      newName = `${base}_copy${i}`;
-    }
-
-    dispatchManualAction({
-      action: 'ADD_ENTITY',
-      payload: {
-        name: newName,
-        fields: srcEntity.fields.map((f) => ({ ...f })),
-      },
-    });
-    showToast('Table duplicated');
+    const action = duplicateTableAction(present, selectedNode.id);
+    if (action) dispatch(action, 'Table duplicated.');
   };
 
   const handleDelete = () => {
@@ -83,11 +51,7 @@ export function Toolbar() {
       return;
     }
 
-    dispatchManualAction({
-      action: 'REMOVE_ENTITY',
-      targetEntity: selectedNode.id,
-    });
-    showToast('Table deleted');
+    dispatch({ action: 'REMOVE_ENTITY', targetEntity: selectedNode.id }, 'Table deleted.');
   };
 
   const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {

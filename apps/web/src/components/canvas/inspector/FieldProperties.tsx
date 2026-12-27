@@ -1,19 +1,28 @@
 import { useState, useEffect } from 'react';
-import type { Field, Entity } from '@zero-dollar/ir-core';
+import {
+  isAdminOnly,
+  isHidden,
+  primaryKeyOf,
+  type Entity,
+  type Field,
+  type MasterAction,
+} from '@zero-dollar/ir-core';
 import { useArchitectureStore } from '../../../store/architectureStore';
-import { SeedEngine } from '../../../lib/seedEngine';
 
 const PG_TYPE_OPTIONS: { label: string; irType: Field['type'] }[] = [
   { label: 'uuid', irType: 'uuid' },
   { label: 'text', irType: 'string' },
-  { label: 'numeric', irType: 'number' },
+  { label: 'integer', irType: 'integer' },
+  { label: 'numeric (decimal)', irType: 'number' },
   { label: 'boolean', irType: 'boolean' },
   { label: 'timestamptz', irType: 'datetime' },
   { label: 'jsonb', irType: 'json' },
 ];
 
 export function FieldProperties({ entity, field }: { entity: Entity; field: Field }) {
-  const { dispatchManualAction, closeInspector, showToast } = useArchitectureStore();
+  const { dispatch, present } = useArchitectureStore();
+  const save = (payload: Extract<MasterAction, { action: 'UPDATE_FIELD' }>['payload']) =>
+    dispatch({ action: 'UPDATE_FIELD', targetEntity: entity.name, targetField: field.name, payload });
   const [localFieldName, setLocalFieldName] = useState(field.name);
   const [localDefaultVal, setLocalDefaultVal] = useState(
     field.defaultValue !== undefined && field.defaultValue !== null ? String(field.defaultValue) : ''
@@ -26,26 +35,14 @@ export function FieldProperties({ entity, field }: { entity: Entity; field: Fiel
 
   const commitFieldRename = () => {
     const clean = localFieldName.trim().replace(/[^a-zA-Z0-9_]/g, '_');
-    if (clean && clean !== field.name) {
-      dispatchManualAction({
-        action: 'UPDATE_FIELD',
-        targetEntity: entity.name,
-        targetField: field.name,
-        payload: { name: clean },
-      });
-    } else {
-      setLocalFieldName(field.name);
-    }
+    if (!clean || clean === field.name || !save({ name: clean })) setLocalFieldName(field.name);
   };
 
   const commitDefaultValue = () => {
-    const trimmed = localDefaultVal.trim();
-    dispatchManualAction({
-      action: 'UPDATE_FIELD',
-      targetEntity: entity.name,
-      targetField: field.name,
-      payload: { defaultValue: trimmed === '' ? undefined : trimmed },
-    });
+    const text = localDefaultVal.trim();
+    const current = String(field.defaultValue ?? '');
+    if (text === current) return;
+    if (!save({ defaultValue: text === '' ? null : text })) setLocalDefaultVal(current);
   };
 
   const renderToggleRow = (label: string, checked: boolean, onToggle: (n: boolean) => void, disabled = false, hint?: string) => (
@@ -69,8 +66,8 @@ export function FieldProperties({ entity, field }: { entity: Entity; field: Fiel
     </div>
   );
 
-  const isFieldPk = Boolean(field.isPrimaryKey ?? field.name === 'id');
-  const entityPkFields = SeedEngine.getEntityPkFields(entity);
+  const isFieldPk = field.isPrimaryKey === true;
+  const entityPkFields = primaryKeyOf(entity);
 
   return (
     <>
@@ -90,7 +87,7 @@ export function FieldProperties({ entity, field }: { entity: Entity; field: Fiel
         <label className="block text-[11px] text-[#8a8b9a] mb-1.5">Type</label>
         <select
           value={field.type}
-          onChange={(e) => dispatchManualAction({ action: 'UPDATE_FIELD', targetEntity: entity.name, targetField: field.name, payload: { type: e.target.value as Field['type'] } })}
+          onChange={(e) => save({ type: e.target.value as Field['type'] })}
           className="w-full bg-[#101219] border border-white/[0.09] focus:border-[#e08a3c]/50 rounded-lg px-2.5 py-[9px] text-[#e8e8ee] text-[12.5px] font-mono outline-none"
         >
           {PG_TYPE_OPTIONS.map((opt) => (
@@ -99,9 +96,30 @@ export function FieldProperties({ entity, field }: { entity: Entity; field: Fiel
         </select>
       </div>
 
-      {renderToggleRow('Primary key', isFieldPk, (next) => dispatchManualAction({ action: 'UPDATE_FIELD', targetEntity: entity.name, targetField: field.name, payload: { isPrimaryKey: next } }), false, entityPkFields.length > 1 ? `Composite PK: (${entityPkFields.join(', ')})` : undefined)}
-      {renderToggleRow('Nullable', isFieldPk ? false : Boolean(field.nullable), (next) => dispatchManualAction({ action: 'UPDATE_FIELD', targetEntity: entity.name, targetField: field.name, payload: { nullable: next } }), isFieldPk, isFieldPk ? 'Primary keys cannot be nullable' : undefined)}
-      {renderToggleRow('Unique', Boolean(field.unique), (next) => dispatchManualAction({ action: 'UPDATE_FIELD', targetEntity: entity.name, targetField: field.name, payload: { unique: next } }))}
+      {renderToggleRow('Primary key', isFieldPk, (next) => save({ isPrimaryKey: next }), false, entityPkFields.length > 1 ? `Composite PK: (${entityPkFields.join(', ')})` : undefined)}
+      {renderToggleRow('Nullable', isFieldPk ? false : Boolean(field.nullable), (next) => save({ nullable: next }), isFieldPk, isFieldPk ? 'Primary keys cannot be nullable' : undefined)}
+      {renderToggleRow('Unique', Boolean(field.unique), (next) => save({ unique: next }))}
+
+      {renderToggleRow('Hidden from API', isHidden(field), (next) => save({ hidden: next }), false, 'Never included in responses')}
+      {renderToggleRow('Admin only', isAdminOnly(field), (next) => save({ adminOnly: next }), false, 'Other callers cannot set it')}
+
+      {field.type === 'string' && present.enums.length > 0 && (
+        <div className="mt-3.5">
+          <label className="block text-[11px] text-[#8a8b9a] mb-1.5">Allowed values</label>
+          <select
+            value={field.enumName ?? ''}
+            onChange={(e) => save({ enumName: e.target.value || null })}
+            className="w-full bg-[#101219] border border-white/[0.09] focus:border-[#e08a3c]/50 rounded-lg px-2.5 py-[9px] text-[#e8e8ee] text-[12.5px] font-mono outline-none"
+          >
+            <option value="">Any text</option>
+            {present.enums.map((e) => (
+              <option key={e.name} value={e.name}>
+                {e.name} ({e.values.join(', ')})
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
 
       <div className="mt-3.5 mb-4">
         <label className="block text-[11px] text-[#8a8b9a] mb-1.5">Default value</label>
@@ -119,9 +137,7 @@ export function FieldProperties({ entity, field }: { entity: Entity; field: Fiel
       <button
         type="button"
         onClick={() => {
-          dispatchManualAction({ action: 'REMOVE_FIELD', targetEntity: entity.name, targetField: field.name });
-          closeInspector();
-          showToast('Field removed');
+          dispatch({ action: 'REMOVE_FIELD', targetEntity: entity.name, targetField: field.name }, 'Field removed.');
         }}
         className="w-full mt-1 bg-[#e0708f]/10 hover:bg-[#e0708f]/18 border border-[#e0708f]/30 text-[#e0708f] p-[9px] rounded-lg text-[12.5px] transition-colors cursor-pointer"
       >

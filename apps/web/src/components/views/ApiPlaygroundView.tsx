@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useArchitectureStore } from '../../store/architectureStore';
-import { SeedEngine } from '../../lib/seedEngine';
+import { handleApiRequest, primaryKeyOf } from '@zero-dollar/ir-core';
+import { rowKey } from '../../lib/columnLinks';
 import {
   ActiveReqTab,
   BodyMode,
@@ -8,15 +9,12 @@ import {
   KeyValueField,
   PlaygroundResponseState,
   QueryParamRow,
+  STATUS_TEXT,
   VERB_PILL_STYLES,
+  formatByteSize,
   getEndpointMeta,
 } from './playground/playgroundTypes';
-import {
-  buildSamplePayloadForEntity,
-  executePlaygroundRequest,
-  parseJsonToKv,
-  serializeKvToJson,
-} from './playground/playgroundExecutor';
+import { buildRequestBody, jsonToRows, rowsToJson } from './playground/requestBody';
 import { PlaygroundSidebar } from './playground/PlaygroundSidebar';
 import { PlaygroundParamsTab } from './playground/PlaygroundParamsTab';
 import { PlaygroundBodyTab } from './playground/PlaygroundBodyTab';
@@ -26,9 +24,7 @@ export function ApiPlaygroundView() {
   const {
     present,
     setIsApiPlaygroundOpen,
-    setEntitySeedData,
-    addTableRow,
-    applyAIPatch,
+    commit,
     showToast,
   } = useArchitectureStore();
 
@@ -52,6 +48,7 @@ export function ApiPlaygroundView() {
 
   const [kvFields, setKvFields] = useState<KeyValueField[]>([]);
   const [requestBodyText, setRequestBodyText] = useState<string>('{\n  \n}');
+  const [isAdmin, setIsAdmin] = useState(false);
   const [jsonError, setJsonError] = useState<string | null>(null);
   const [responseState, setResponseState] =
     useState<PlaygroundResponseState | null>(null);
@@ -59,14 +56,10 @@ export function ApiPlaygroundView() {
   const targetEntity = present.entities.find(
     (e) => e.name === selectedEp.entityName
   );
-  const resolvedRelations = useMemo(
-    () => SeedEngine.resolveAllRelations(present),
-    [present]
-  );
 
   const pkFieldNames = useMemo(() => {
     if (!targetEntity) return ['id'];
-    return SeedEngine.getEntityPkFields(targetEntity);
+    return primaryKeyOf(targetEntity);
   }, [targetEntity]);
 
   const pkFieldName = pkFieldNames.join('::');
@@ -87,14 +80,13 @@ export function ApiPlaygroundView() {
       rowId !== undefined
         ? rows.find(
             (r) =>
-              SeedEngine.getRowCompositeKey(targetEntity, r) === rowId.trim()
+              rowKey(targetEntity, r) === rowId.trim()
           )
         : rows[0];
 
-    const { kvFields: nextKv, jsonText } = buildSamplePayloadForEntity(
+    const { kvFields: nextKv, jsonText } = buildRequestBody(
       present,
       targetEntity,
-      resolvedRelations,
       selectedEp.methodType,
       matchedRow
     );
@@ -110,7 +102,7 @@ export function ApiPlaygroundView() {
 
     const firstRow = targetEntity.seedData?.[0];
     const initialId = firstRow
-      ? SeedEngine.getRowCompositeKey(targetEntity, firstRow)
+      ? rowKey(targetEntity, firstRow)
       : '';
     setPathIdParam(initialId);
 
@@ -133,19 +125,14 @@ export function ApiPlaygroundView() {
 
   const handleSyncKvToJson = (updatedKv: KeyValueField[]) => {
     setKvFields(updatedKv);
-    setRequestBodyText(serializeKvToJson(updatedKv, targetEntity));
+    setRequestBodyText(rowsToJson(updatedKv, targetEntity));
     setJsonError(null);
   };
 
   const handleRawJsonChange = (raw: string) => {
     setRequestBodyText(raw);
     try {
-      const nextKv = parseJsonToKv(
-        raw,
-        present,
-        targetEntity,
-        resolvedRelations
-      );
+      const nextKv = jsonToRows(raw, present, targetEntity);
       setJsonError(null);
       if (nextKv) setKvFields(nextKv);
     } catch (err: any) {
@@ -155,20 +142,34 @@ export function ApiPlaygroundView() {
 
   const handleExecute = () => {
     if (!targetEntity) return;
-    const res = executePlaygroundRequest({
-      present,
-      targetEntity,
-      methodType: selectedEp.methodType,
-      pkFieldName,
-      pathIdParam,
-      queryParams,
-      requestBodyText,
-      addTableRow,
-      setEntitySeedData,
-      applyAIPatch,
-      showToast,
+    let requestBody: unknown;
+    if (needsBody) {
+      try {
+        requestBody = JSON.parse(requestBodyText);
+      } catch (err) {
+        setJsonError((err as Error).message);
+        return;
+      }
+    }
+    const response = handleApiRequest(present, {
+      method: activeMeta.verb as 'GET' | 'POST' | 'PUT' | 'DELETE',
+      table: targetEntity.name,
+      key: hasAnyIdInUrl ? pathIdParam.trim() : undefined,
+      query: Object.fromEntries(
+        queryParams.filter((q) => q.enabled && q.key.trim()).map((q) => [q.key.trim(), q.value.trim()])
+      ),
+      body: requestBody,
+      isAdmin,
     });
-    setResponseState(res);
+    commit(response.ir);
+    const text = JSON.stringify(response.body, null, 2);
+    setResponseState({
+      status: response.status,
+      statusText: STATUS_TEXT[response.status] ?? '',
+      summaryMessage: `${activeMeta.verb} ${liveUrlPreview}`,
+      sizeLabel: formatByteSize(text),
+      body: text,
+    });
   };
 
   const activeMeta = getEndpointMeta(
@@ -193,7 +194,7 @@ export function ApiPlaygroundView() {
 
     return targetEntity.seedData
       .map((r, idx) => {
-        const idVal = SeedEngine.getRowCompositeKey(targetEntity, r);
+        const idVal = rowKey(targetEntity, r);
         const preview =
           labelField && r[labelField]
             ? ` — ${String(r[labelField]).slice(0, 24)}`
@@ -258,8 +259,17 @@ export function ApiPlaygroundView() {
           API Playground
         </span>
         <span className="text-[12px] text-[#565766] ml-1">
-          Live constraint-checked execution against your seeded tables
+          Runs the same rules as the exported API, on your sample rows
         </span>
+        <label className="ml-auto flex items-center gap-2 text-[12px] text-[#8a8b9a] cursor-pointer">
+          <input
+            type="checkbox"
+            checked={isAdmin}
+            onChange={(e) => setIsAdmin(e.target.checked)}
+            className="accent-[#e08a3c] cursor-pointer"
+          />
+          Send as admin
+        </label>
       </div>
 
       {/* Main Split Body */}

@@ -1,23 +1,18 @@
 import { useEffect } from 'react';
 import { useArchitectureStore } from '../store/architectureStore';
 
+/** React Flow ignores keys from inside `.nokey` too. Code editors need it: they are not plain inputs. */
+const TYPING = 'input, textarea, select, [contenteditable], .nokey';
+
 export function useCanvasShortcuts() {
   const { undo, redo, setCanvasMode } = useArchitectureStore();
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      const active = document.activeElement;
-      if (
-        active &&
-        (active.tagName === 'INPUT' ||
-          active.tagName === 'SELECT' ||
-          active.tagName === 'TEXTAREA' ||
-          (active as HTMLElement).isContentEditable)
-      ) {
-        return;
-      }
+      if (e.target instanceof Element && e.target.closest(TYPING)) return;
 
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+      if (e.metaKey || e.ctrlKey) {
+        if (e.key.toLowerCase() !== 'z') return;
         e.preventDefault();
         if (e.shiftKey) redo();
         else undo();

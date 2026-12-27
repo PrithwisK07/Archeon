@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { createBrowserClient } from '@supabase/ssr';
+import { getSupabase } from '../../lib/supabase/client';
 import type { CanonicalIR } from '@zero-dollar/ir-core';
 
 const COLORS: Record<string, string> = {
@@ -60,14 +60,10 @@ export default function Dashboard() {
   const [newWorkspaceName, setNewWorkspaceName] = useState('');
   const router = useRouter();
 
-  const supabase = createBrowserClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!
-  );
 
   useEffect(() => {
     const fetchProjects = async () => {
-      const { data: sessionData } = await supabase.auth.getSession();
+      const { data: sessionData } = await getSupabase().auth.getSession();
       if (!sessionData.session) {
         router.push('/login');
         return;
@@ -82,8 +78,7 @@ export default function Dashboard() {
           : nameMeta.slice(0, 2).toUpperCase();
       setUserInitials(initials);
 
-      const { data, error } = await supabase
-        .from('projects')
+      const { data, error } = await getSupabase().from('projects')
         .select('id, name, updated_at, ir_state')
         .order('updated_at', { ascending: false });
 
@@ -92,7 +87,7 @@ export default function Dashboard() {
     };
 
     fetchProjects();
-  }, [supabase, router]);
+  }, [router]);
 
   const handleCreateProject = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -100,9 +95,8 @@ export default function Dashboard() {
     setIsCreateModalOpen(false);
     setNewWorkspaceName('');
 
-    const { data: userData } = await supabase.auth.getUser();
-    const { data, error } = await supabase
-      .from('projects')
+    const { data: userData } = await getSupabase().auth.getUser();
+    const { data, error } = await getSupabase().from('projects')
       .insert([{ name, user_id: userData.user?.id }])
       .select('id')
       .single();
@@ -113,7 +107,7 @@ export default function Dashboard() {
   };
 
   const handleLogout = async () => {
-    await supabase.auth.signOut();
+    await getSupabase().auth.signOut();
     router.push('/login');
   };
 

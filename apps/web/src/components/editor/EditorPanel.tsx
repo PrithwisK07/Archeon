@@ -1,147 +1,83 @@
 import { useState, useRef, useMemo, useEffect } from 'react';
-import Editor, { useMonaco } from '@monaco-editor/react';
+import Editor, { type Monaco } from '@monaco-editor/react';
+import { generateProject, isEditableFile } from '@zero-dollar/compiler';
+import { validateIR } from '@zero-dollar/ir-core';
 import { useArchitectureStore } from '../../store/architectureStore';
-import {
-  buildStudioFileMap,
-  buildFileTree,
-  getFileLanguageLabel,
-  TreeNode,
-} from '../../lib/studioFileBuilder';
-import { createBrowserClient } from '@supabase/ssr';
+import { buildFileTree, fileLanguage, type TreeNode } from '../../lib/fileTree';
+import { exportedDesign } from '../../lib/exportedDesign';
+import { insertAtCursor, setupMonaco, textAroundCursor } from '../../lib/monaco';
+import { callApi } from '../../lib/api';
 
 interface EditorPanelProps {
   onClose: () => void;
 }
 
+const FIRST_FILE = 'prisma/schema.prisma';
+
 export function EditorPanel({ onClose }: EditorPanelProps) {
   const {
-    compiledFiles,
+    customFiles,
     present,
     projectName,
-    updateCompiledFile,
+    updateCustomFile,
+    resetCustomFile,
     showToast,
   } = useArchitectureStore();
 
-  const studioFiles = useMemo(
-    () => buildStudioFileMap(present, compiledFiles),
-    [present, compiledFiles]
+  const issues = useMemo(() => validateIR(present), [present]);
+  const files = useMemo(
+    () => (issues.length > 0 ? {} : generateProject(present, { name: projectName, customFiles })),
+    [present, projectName, customFiles, issues]
   );
+  const treeNodes = useMemo(() => buildFileTree(Object.keys(files)), [files]);
 
-  const supabase = useMemo(() => createBrowserClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY! 
-  ), []);
-
-  const allPaths = useMemo(() => Object.keys(studioFiles), [studioFiles]);
-  const treeNodes = useMemo(() => buildFileTree(allPaths), [allPaths]);
-
-  const defaultServiceFile =
-    allPaths.find((p) => p.includes('products.service.ts')) ||
-    allPaths.find((p) => p.endsWith('.service.ts')) ||
-    'src/server.ts';
-
-  const [openTabs, setOpenTabs] = useState<string[]>(() => {
-    const initial = ['prisma/schema.prisma', '.env'];
-    if (defaultServiceFile && !initial.includes(defaultServiceFile)) {
-      initial.push(defaultServiceFile);
-    }
-    return initial;
-  });
-
-  const [activeFile, setActiveFile] = useState<string>(defaultServiceFile);
-  const [fileContent, setFileContent] = useState<string>('');
+  const [openTabs, setOpenTabs] = useState<string[]>([FIRST_FILE, 'src/access.ts', 'README.md']);
+  const [activeFile, setActiveFile] = useState<string>(FIRST_FILE);
+  const fileContent = files[activeFile] ?? '';
+  const isEditable = isEditableFile(activeFile);
+  const isEdited = isEditable && activeFile in customFiles;
 
   const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({
-    prisma: false,
+    prisma: true,
     src: true,
-    'src/lib': false,
     'src/routes': true,
-    'src/controllers': false,
-    'src/services': true,
+    'src/handlers': true,
   });
 
   const [showAIPrompt, setShowAIPrompt] = useState(false);
   const [aiPromptText, setAiPromptText] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
   const editorRef = useRef<any>(null);
+  const [monaco, setMonaco] = useState<Monaco | null>(null);
 
+  // A rename or a deletion can take an open file away.
   useEffect(() => {
-    if (activeFile && studioFiles[activeFile] !== undefined) {
-      setFileContent(studioFiles[activeFile]);
-      setShowAIPrompt(false);
-    } else if (activeFile && studioFiles[activeFile] === undefined) {
-      const fallback = Object.keys(studioFiles)[0];
-      if (fallback) {
-        setActiveFile(fallback);
-        setOpenTabs((prev) => prev.filter((t) => t !== activeFile).concat(fallback));
-      }
-    }
-  }, [activeFile, studioFiles]);
+    if (issues.length > 0) return;
+    setOpenTabs((tabs) => {
+      const existing = tabs.filter((tab) => tab in files);
+      if (existing.length === tabs.length) return tabs;
+      return existing.length > 0 ? existing : [FIRST_FILE];
+    });
+    if (!(activeFile in files)) setActiveFile(FIRST_FILE);
+  }, [files, activeFile, issues]);
 
-  const monaco = useMonaco();
+  useEffect(() => setShowAIPrompt(false), [activeFile]);
 
-  // 1. Inject Types and Compiler Options
-  useEffect(() => {
-    if (monaco) {
-      const monacoTs = (monaco.languages as any).typescript;
-
-      // FORCE the TS worker to analyze background files instantly
-      monacoTs.typescriptDefaults.setEagerModelSync(true); 
-
-      monacoTs.typescriptDefaults.setCompilerOptions({
-        target: monacoTs.ScriptTarget.ES2020,
-        allowNonTsExtensions: true,
-        moduleResolution: monacoTs.ModuleResolutionKind.NodeJs,
-        module: monacoTs.ModuleKind.CommonJS,
-        baseUrl: '.',
-      });
-
-      // Inject process.env, express, and @prisma/client types!
-      monacoTs.typescriptDefaults.addExtraLib(
-        `
-        declare var process: { env: { PORT?: string; DATABASE_URL?: string; [key: string]: string | undefined; } };
-        declare module 'express' {
-          export interface Request { body: any; params: any; query: any; }
-          export interface Response { json: (data: any) => void; status: (code: number) => Response; send: (data?: any) => void; }
-          export interface Router { get: any; post: any; put: any; delete: any; use: any; }
-          export function Router(): Router;
-          const express: () => any;
-          export default express;
-        }
-        declare module '@prisma/client' {
-          export class PrismaClient { [key: string]: any; }
-        }
-        `,
-        'file:///node_modules_mock.d.ts'
-      );
-    }
-  }, [monaco]);
-
-  // 2. Pre-load ALL files into Monaco's virtual file system so cross-file imports work instantly
+  // Every file is loaded, so imports between them resolve.
   useEffect(() => {
     if (!monaco) return;
-    
-    const currentUris = new Set<string>();
-
-    Object.entries(studioFiles).forEach(([filePath, content]) => {
-      const uri = monaco.Uri.parse(`file:///${filePath}`);
-      currentUris.add(uri.toString());
-      
+    const uris = new Set<string>();
+    for (const [path, content] of Object.entries(files)) {
+      const uri = monaco.Uri.parse(`file:///${path}`);
+      uris.add(uri.toString());
       const model = monaco.editor.getModel(uri);
-      if (!model) {
-        const { monacoLang } = getFileLanguageLabel(filePath);
-        monaco.editor.createModel(content, monacoLang === 'typescript' ? 'typescript' : monacoLang, uri);
-      } else if (model.getValue() !== content && filePath !== activeFile) {
-        model.setValue(content);
-      }
-    });
-
-    monaco.editor.getModels().forEach((model: any) => {
-      if (model.uri.toString() !== 'file:///node_modules_mock.d.ts' && !currentUris.has(model.uri.toString())) {
-        model.dispose();
-      }
-    });
-  }, [monaco, studioFiles, activeFile]);
+      if (!model) monaco.editor.createModel(content, fileLanguage(path).monaco, uri);
+      else if (path !== activeFile && model.getValue() !== content) model.setValue(content);
+    }
+    for (const model of monaco.editor.getModels()) {
+      if (!uris.has(model.uri.toString()) && !model.isAttachedToEditor()) model.dispose();
+    }
+  }, [monaco, files, activeFile]);
 
   const handleSelectFile = (path: string) => {
     if (!openTabs.includes(path)) {
@@ -163,53 +99,9 @@ export function EditorPanel({ onClose }: EditorPanelProps) {
     setExpandedFolders((prev) => ({ ...prev, [folderPath]: !prev[folderPath] }));
   };
 
-  const handleEditorWillMount = (monaco: any) => {
-    // 1. Configure TypeScript to resolve relative Node.js imports
-    monaco.languages.typescript.typescriptDefaults.setCompilerOptions({
-      target: monaco.languages.typescript.ScriptTarget.ES2020,
-      allowNonTsExtensions: true,
-      moduleResolution: monaco.languages.typescript.ModuleResolutionKind.NodeJs,
-      module: monaco.languages.typescript.ModuleKind.CommonJS,
-      baseUrl: '.',
-    });
-
-    // 2. Inject Node.js types (process.env)
-    monaco.languages.typescript.typescriptDefaults.addExtraLib(
-      `declare var process: {
-        env: {
-          PORT?: string;
-          DATABASE_URL?: string;
-          [key: string]: string | undefined;
-        }
-      };`,
-      'file:///node.d.ts'
-    );
-
-    // 3. Define syntax theme
-    monaco.editor.defineTheme('nexus-dark', {
-      base: 'vs-dark',
-      inherit: true,
-      rules: [
-        { token: 'comment', foreground: '565766', fontStyle: 'italic' },
-        { token: 'keyword', foreground: '8b7ff0' },
-        { token: 'string', foreground: '8fbf6b' },
-        { token: 'number', foreground: 'e08a3c' },
-        { token: 'type', foreground: '3fc6d8' },
-      ],
-      colors: {
-        'editor.background': '#0b0c10',
-        'editor.foreground': '#e8e8ee',
-        'editorLineNumber.foreground': '#565766',
-        'editorLineNumber.activeForeground': '#8a8b9a',
-        'editor.lineHighlightBackground': '#14161d80',
-        'editor.selectionBackground': '#8b7ff033',
-        'editorGutter.background': '#0b0c10',
-      },
-    });
-  };
-
-  const handleEditorDidMount = (editor: any, monaco: any) => {
+  const handleEditorDidMount = (editor: any, monaco: Monaco) => {
     editorRef.current = editor;
+    setMonaco(monaco);
     monaco.editor.setTheme('nexus-dark');
 
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyK, () => {
@@ -218,58 +110,17 @@ export function EditorPanel({ onClose }: EditorPanelProps) {
   };
 
   const handleInlineGenerate = async () => {
-    if (!aiPromptText.trim() || !editorRef.current || !activeFile) return;
+    if (!aiPromptText.trim() || !editorRef.current || !isEditable) return;
     setIsGenerating(true);
 
     try {
       const state = useArchitectureStore.getState();
-      const { data: { session }} = await supabase.auth.getSession();
-      const token = session?.access_token;
-
-      // Extract and format history for the LLM
-      const recentHistory = state.chatHistory.slice(-12).map((msg) => ({
-        role: msg.role === 'ai' ? 'assistant' : 'user',
-        content: msg.role === 'warn' 
-          ? `[SYSTEM ERROR FROM PREVIOUS ACTION]: ${msg.content}` 
-          : msg.content
-      }));
-
-      const response = await fetch('/api/v1/ai/inline', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({
-          prompt: aiPromptText,
-          currentFileContent: fileContent,
-          schemaContext: present.entities,
-          history: recentHistory, // Pass formatted history
-        }),
-      });
-
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error);
-
       const editor = editorRef.current;
-      const position = editor.getPosition() || { lineNumber: 1, column: 1 };
-
-      editor.executeEdits('ai-inline', [
-        {
-          range: {
-            startLineNumber: position.lineNumber,
-            startColumn: position.column,
-            endLineNumber: position.lineNumber,
-            endColumn: position.column,
-          },
-          text: data.code,
-          forceMoveMarkers: true,
-        },
-      ]);
-
-      const updated = editor.getValue();
-      setFileContent(updated);
-      updateCompiledFile(activeFile, updated);
+      const { code } = await callApi<{ code: string }>('/api/v1/ai/inline', {
+        body: { ir: exportedDesign(present), prompt: aiPromptText, path: activeFile, ...textAroundCursor(editor) },
+      });
+      insertAtCursor(editor, code);
+      updateCustomFile(activeFile, editor.getValue());
       setShowAIPrompt(false);
       
       // Log success to chat history for shared memory
@@ -278,14 +129,8 @@ export function EditorPanel({ onClose }: EditorPanelProps) {
 
       setAiPromptText('');
       showToast('Inline code injected');
-    } catch (err: any) {
-      console.error('Inline generation failed:', err);
-      // Log the exact error so the LLM can read it if the user asks for help
-      useArchitectureStore.getState().addChatMessage({ 
-        role: 'warn', 
-        content: `Inline generation failed: ${err.message}` 
-      });
-      showToast('Failed to generate inline code snippet');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Failed to generate code.');
     } finally {
       setIsGenerating(false);
     }
@@ -370,11 +215,11 @@ export function EditorPanel({ onClose }: EditorPanelProps) {
     .toUpperCase()
     .replace(/[^A-Z0-9]+/g, '-')}-API`;
 
-  const { monacoLang, statusLabel } = getFileLanguageLabel(activeFile || '');
-  const lineCount = fileContent ? fileContent.split('\n').length : 1;
+  const { monaco: monacoLang, label: statusLabel } = fileLanguage(activeFile);
+  const lineCount = fileContent.split('\n').length;
 
   return (
-    <section className="absolute top-0 right-0 w-[min(880px,calc(100vw-56px))] h-full border-l border-white/[0.09] bg-[#0b0c10] flex z-35 shadow-[-24px_0_60px_rgba(0,0,0,0.8)] select-none">
+    <section className="nokey absolute top-0 right-0 w-[min(880px,calc(100vw-56px))] h-full border-l border-white/[0.09] bg-[#0b0c10] flex z-35 shadow-[-24px_0_60px_rgba(0,0,0,0.8)] select-none">
       {/* Left File Tree Sidebar */}
       <div className="w-[224px] border-r border-white/[0.09] bg-[#101219] flex flex-col h-full flex-none">
         <div className="px-3.5 py-3 text-[10.5px] font-mono font-semibold text-[#565766] uppercase tracking-[0.6px] truncate">
@@ -425,9 +270,10 @@ export function EditorPanel({ onClose }: EditorPanelProps) {
           <div className="flex items-center gap-2 px-3 shrink-0 border-l border-white/[0.07] h-full bg-[#101219]">
             <button
               type="button"
+              disabled={!isEditable}
               onClick={() => setShowAIPrompt((prev) => !prev)}
-              title="Inline AI Code Generator (Cmd+K)"
-              className="px-2 py-0.5 rounded bg-white/[0.04] hover:bg-[#8b7ff0]/15 border border-white/[0.08] hover:border-[#8b7ff0]/40 text-[10.5px] font-mono text-[#8a8b9a] hover:text-[#8b7ff0] transition-colors cursor-pointer"
+              title={isEditable ? 'Inline AI Code Generator (Cmd+K)' : 'This file is generated'}
+              className="disabled:opacity-40 disabled:pointer-events-none px-2 py-0.5 rounded bg-white/[0.04] hover:bg-[#8b7ff0]/15 border border-white/[0.08] hover:border-[#8b7ff0]/40 text-[10.5px] font-mono text-[#8a8b9a] hover:text-[#8b7ff0] transition-colors cursor-pointer"
             >
               <span>⌘ </span>
               <span className="font-semibold text-[12px]">K</span>
@@ -444,7 +290,7 @@ export function EditorPanel({ onClose }: EditorPanelProps) {
         </div>
 
         <div className="flex-1 relative overflow-hidden bg-[#0b0c10]">
-          {showAIPrompt && (
+          {showAIPrompt && isEditable && (
             <div className="absolute top-3 left-1/2 -translate-x-1/2 w-[88%] max-w-md bg-[#14161d] border border-[#8b7ff0]/50 rounded-xl p-3 shadow-2xl z-20 flex flex-col gap-2">
               <input
                 autoFocus
@@ -474,20 +320,29 @@ export function EditorPanel({ onClose }: EditorPanelProps) {
             </div>
           )}
 
-          <Editor
+          {issues.length > 0 ? (
+            <div role="alert" className="p-6 text-[12.5px] leading-6 text-[#c9cad1] overflow-y-auto h-full select-text">
+              <p className="font-semibold text-[#e0708f]">Fix these problems in the design to see its code:</p>
+              <ul className="mt-2 list-disc pl-5">
+                {issues.map((issue, index) => <li key={index}>{issue.message}</li>)}
+              </ul>
+            </div>
+          ) : <Editor
             height="100%"
-            path={activeFile ? `file:///${activeFile}` : undefined}
+            path={`file:///${activeFile}`}
             language={monacoLang}
             theme="nexus-dark"
             value={fileContent}
-            beforeMount={handleEditorWillMount}
+            beforeMount={setupMonaco}
             onMount={handleEditorDidMount}
-            onChange={(val) => {
-              const nextVal = val || '';
-              setFileContent(nextVal);
-              if (activeFile) updateCompiledFile(activeFile, nextVal);
+            onChange={(value = '') => {
+              if (isEditable && value !== fileContent) updateCustomFile(activeFile, value);
             }}
             options={{
+              readOnly: !isEditable,
+              // Tests type-check the generated files with the real packages, which the browser does not have.
+              renderValidationDecorations: isEditable ? 'on' : 'off',
+              readOnlyMessage: { value: 'Archeon generates this file. Change the design, or edit src/routes, src/handlers, src/access.ts or src/extensions.ts.' },
               minimap: { enabled: false },
               fontSize: 12.5,
               lineHeight: 21,
@@ -505,12 +360,26 @@ export function EditorPanel({ onClose }: EditorPanelProps) {
                 horizontalScrollbarSize: 0,
               },
             }}
-          />
+          />}
         </div>
 
         <div className="h-[28px] px-4 border-t border-white/[0.09] bg-[#0b0c10] flex items-center justify-between text-[11px] font-mono text-[#565766]">
           <span className="truncate">{activeFile}</span>
           <div className="flex items-center gap-3 shrink-0">
+            <span className={isEditable ? 'text-[#8fbf6b]' : undefined}>
+              {isEdited ? 'Edited' : isEditable ? 'Editable' : 'Generated, read-only'}
+            </span>
+            {isEdited && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (window.confirm(`Discard your changes to ${activeFile}?`)) resetCustomFile(activeFile);
+                }}
+                className="underline hover:text-[#e8e8ee] cursor-pointer"
+              >
+                Reset
+              </button>
+            )}
             <span>{statusLabel}</span>
             <span>UTF-8</span>
             <span>{lineCount} lines</span>

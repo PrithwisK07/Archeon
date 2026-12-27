@@ -1,6 +1,7 @@
-import type { CanonicalIR, Entity, MasterAction, CustomSqlSnippet } from '@zero-dollar/ir-core';
+import type { CanonicalIR, SchemaAction, StickyNote, StickyNoteColor } from '@zero-dollar/ir-core';
 import type { Node, NodeChange } from 'reactflow';
 import type { UINodeData } from '../lib/reactFlowAdapter';
+import type { SaveStatus } from '../lib/persistence/autosaver';
 
 export interface ChatMessage {
   id: string;
@@ -8,26 +9,12 @@ export interface ChatMessage {
   content: string;
 }
 
-export type StickyNoteColor = 'yellow' | 'amber' | 'rose' | 'violet' | 'cyan' | 'lime';
-
-export interface StickyNote {
-  id: string;
-  x: number;
-  y: number;
-  text: string;
-  color?: StickyNoteColor;
-}
+export type { StickyNote, StickyNoteColor };
 
 export interface InspectorTarget {
   entityName: string;
   fieldName: string;
 }
-
-export type IDECommand =
-  | MasterAction
-  | { action: 'ADD_CUSTOM_SQL'; payload: CustomSqlSnippet }
-  | { action: 'REMOVE_CUSTOM_SQL'; id: string }
-  | { action: 'UPDATE_CUSTOM_SQL'; id: string; payload: Partial<CustomSqlSnippet> };
 
 export interface UISlice {
   isExplorerOpen: boolean;
@@ -47,22 +34,31 @@ export interface UISlice {
   showToast: (msg: string) => void;
 }
 
+export interface LoadedProject {
+  ir: CanonicalIR | null;
+  chatHistory: ChatMessage[] | null;
+  customFiles: Record<string, string> | null;
+  repoUrl: string | null;
+  name: string | null;
+}
+
 export interface HistorySlice {
-  projectId: string | null;
   projectName: string;
   past: CanonicalIR[];
   present: CanonicalIR;
   future: CanonicalIR[];
-  syncStatus: 'synced' | 'syncing' | 'error' | 'offline';
-  isDirty: boolean;
-  setSyncStatus: (status: 'synced' | 'syncing' | 'error' | 'offline') => void;
-  loadProjectState: (ir: CanonicalIR, chatHistory: ChatMessage[], repoUrl: string | null, name: string) => void;
-  markClean: () => void;
-  initializeProject: (projectId: string) => Promise<void>;
-  applyAIPatch: (newIR: CanonicalIR) => void;
+  syncStatus: SaveStatus;
+  setSyncStatus: (status: SaveStatus) => void;
+  /** Replaces everything that belongs to a project, so nothing leaks from the last one. */
+  loadProjectState: (project: LoadedProject) => void;
+  /** Makes `ir` the current state and adds an undo step. */
+  commit: (ir: CanonicalIR) => void;
+  /** Applies schema actions as one step. Throws, changing nothing, if any is refused. */
+  applySchema: (actions: SchemaAction[]) => string[];
   undo: () => void;
   redo: () => void;
-  dispatchManualAction: (command: IDECommand) => void;
+  /** `applySchema` for buttons: shows `success` or the reason it failed, and returns which. */
+  dispatch: (actions: SchemaAction | SchemaAction[], success?: string) => boolean;
 }
 
 export interface CanvasSlice {
@@ -78,26 +74,24 @@ export interface CanvasSlice {
 }
 
 export interface DataEngineSlice {
-  seedTableData: (entityName: string, count?: number) => void;
-  addTableRow: (entityName: string, initialData?: Record<string, any>) => Record<string, any> | null;
-  updateTableRow: (entityName: string, rowIndex: number, fieldName: string, value: any) => void;
-  deleteTableRow: (entityName: string, rowIndex: number) => void;
-  clearTableData: (entityName: string) => void;
-  setEntitySeedData: (entityName: string, rows: Record<string, any>[]) => void;
-  updateEntityIndexes: (entityName: string, indexes: NonNullable<Entity['indexes']>) => void;
-  autoWireCompositeRelation: (parentEntity: string, childEntity: string) => void;
+  seedTableData: (table: string, count?: number) => void;
+  /** Returns false, leaving the row as it was, when the value is refused. */
+  updateTableRow: (table: string, index: number, column: string, text: string) => boolean;
+  deleteTableRow: (table: string, index: number) => void;
+  clearTableData: (table: string) => void;
+  repairTableRows: (table: string) => void;
 }
 
-export interface CompilerSlice {
-  compiledFiles: Record<string, string> | null;
-  isCompiling: boolean;
-  compileError: string | null;
+export interface ProjectSlice {
+  /** Files the user has written or changed, by path. Everything else is generated. */
+  customFiles: Record<string, string>;
   exportedRepoUrl: string | null;
   chatHistory: ChatMessage[];
   setExportedRepoUrl: (url: string | null) => void;
   addChatMessage: (message: Omit<ChatMessage, 'id'>) => void;
-  updateCompiledFile: (path: string, content: string) => void;
-  compileArchitecture: () => Promise<void>;
+  updateCustomFile: (path: string, content: string) => void;
+  /** Goes back to the generated version. */
+  resetCustomFile: (path: string) => void;
 }
 
-export type StoreState = UISlice & HistorySlice & CanvasSlice & DataEngineSlice & CompilerSlice;
+export type StoreState = UISlice & HistorySlice & CanvasSlice & DataEngineSlice & ProjectSlice;

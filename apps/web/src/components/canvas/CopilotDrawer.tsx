@@ -1,6 +1,7 @@
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useMemo } from 'react';
+import { findRequiredCycles, validateIR } from '@zero-dollar/ir-core';
 import { useArchitectureStore } from '../../store/architectureStore';
 
 export interface CopilotDrawerProps {
@@ -29,6 +30,15 @@ export function CopilotDrawer({ onSubmit, isThinking }: CopilotDrawerProps) {
     onSubmit(trimmed);
   };
 
+  const [firstProblem, ...otherProblems] = useMemo(
+    () => [
+      ...validateIR(present).map((issue) => issue.message),
+      ...findRequiredCycles(present).map(
+        (cycle) => `${[...cycle, cycle[0]].join(' → ')} require each other, so no first row can be added.`
+      ),
+    ],
+    [present]
+  );
   const tableCount = present.entities.length;
   const relationCount = present.relations.length;
   const statusFieldCandidate = present.entities
@@ -79,8 +89,10 @@ export function CopilotDrawer({ onSubmit, isThinking }: CopilotDrawerProps) {
           <b className="text-[#8b7ff0]">Copilot</b>
           <br />
           Scanned schema.graph — {tableCount} {tableCount === 1 ? 'table' : 'tables'},{' '}
-          {relationCount} {relationCount === 1 ? 'relationship' : 'relationships'}, no cycles
-          detected.
+          {relationCount} {relationCount === 1 ? 'relationship' : 'relationships'}.{' '}
+          {firstProblem
+            ? `${firstProblem}${otherProblems.length > 0 ? ` (and ${otherProblems.length} more)` : ''}`
+            : 'No problems found.'}
         </div>
 
         {statusFieldCandidate && (

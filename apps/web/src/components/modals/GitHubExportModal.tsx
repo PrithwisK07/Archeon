@@ -1,9 +1,21 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
-import { createBrowserClient } from "@supabase/ssr";
+import { useState, useEffect } from "react";
+import { getSupabase } from '../../lib/supabase/client';
+import { ApiError, callApi } from "../../lib/api";
+import { exportedDesign } from "../../lib/exportedDesign";
+import { checkDatabase } from "../../lib/sqlCheck/checkDatabase";
+import { outdatedRoutines } from "../../lib/sqlCheck/routines";
 import { useArchitectureStore } from "../../store/architectureStore";
-import { buildStudioFileMap } from "../../lib/studioFileBuilder";
+import { isEditableFile } from "@zero-dollar/compiler";
+import type { ExportResult } from "../../lib/server/github/exportProject";
+import { useParams } from "next/navigation";
+
+interface GitHubConnectionStatus {
+  available: boolean;
+  connected: boolean;
+  username: string | null;
+}
 
 interface GitHubExportModalProps {
   isOpen: boolean;
@@ -20,8 +32,7 @@ export function GitHubExportModal({
 }: GitHubExportModalProps) {
   const {
     present,
-    compiledFiles,
-    chatHistory,
+    customFiles,
     projectName,
     exportedRepoUrl,
     setExportedRepoUrl,
@@ -32,26 +43,27 @@ export function GitHubExportModal({
   const [commitMessage, setCommitMessage] = useState("");
   const [isPrivate, setIsPrivate] = useState(true);
 
-  const [oauthToken, setOauthToken] = useState<string | null>(null);
+  const [isConnected, setIsConnected] = useState(false);
+  const [canConnect, setCanConnect] = useState(true);
   const [githubUsername, setGithubUsername] = useState<string | null>(null);
   const [manualToken, setManualToken] = useState("");
   const [useManualOverride, setUseManualOverride] = useState(false);
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  /** A repository this project did not create, waiting for the user to allow replacing its files. */
+  const [repoToReplace, setRepoToReplace] = useState<string | null>(null);
+  const [result, setResult] = useState<ExportResult | null>(null);
+  const { id: projectId } = useParams<{ id: string }>();
 
-  const supabase = useMemo(
-    () =>
-      createBrowserClient(
-        process.env.NEXT_PUBLIC_SUPABASE_URL!,
-        process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!
-      ),
-    []
-  );
 
   useEffect(() => {
     if (!isOpen) return;
+    // Read once: a push saves the URL, and that must not reset an open dialog.
+    const { exportedRepoUrl, projectName } = useArchitectureStore.getState();
 
     setErrorMsg(null);
+    setRepoToReplace(null);
+    setResult(null);
 
     if (exportedRepoUrl) {
       const parts = exportedRepoUrl.replace(/\/+$/, "").split("/");
@@ -69,44 +81,32 @@ export function GitHubExportModal({
 
     const checkGitHubAuth = async () => {
       setCheckingAuth(true);
-
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-
-      const token =
-        session?.provider_token ||
-        user?.user_metadata?.github_token ||
-        null;
-
-      const username =
-        session?.user?.user_metadata?.github_username ||
-        session?.user?.user_metadata?.user_name ||
-        session?.user?.user_metadata?.preferred_username ||
-        null;
-
-      setOauthToken(token);
-      setGithubUsername(username);
-      setCheckingAuth(false);
+      try {
+        const status = await callApi<GitHubConnectionStatus>("/api/v1/github/connection", {
+          method: "GET",
+        });
+        setIsConnected(status.connected);
+        setCanConnect(status.available);
+        setGithubUsername(status.username);
+      } catch (err: any) {
+        setErrorMsg(err.message);
+      } finally {
+        setCheckingAuth(false);
+      }
     };
 
     checkGitHubAuth();
-  }, [isOpen, exportedRepoUrl, projectName]);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
-  const effectiveToken = useManualOverride
-    ? manualToken.trim()
-    : oauthToken || manualToken.trim();
+  const usesPat = useManualOverride || !isConnected;
+  const isAuthorized = !usesPat || manualToken.trim() !== "";
 
   const handleConnectGitHub = async () => {
     const returnPath = window.location.pathname + window.location.search;
 
-    const { error } = await supabase.auth.signInWithOAuth({
+    const { error } = await getSupabase().auth.signInWithOAuth({
       provider: "github",
       options: {
         scopes: "repo read:user user:email",
@@ -124,99 +124,79 @@ export function GitHubExportModal({
 
   const handleDisconnect = async () => {
     setCheckingAuth(true);
-
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (user) {
-      await supabase.auth.updateUser({
-        data: {
-          github_token: null,
-          github_username: null,
-        },
-      });
+    try {
+      await callApi("/api/v1/github/connection", { method: "DELETE" });
+      setIsConnected(false);
+      setGithubUsername(null);
+      setErrorMsg("Disconnected. Connect again to use GitHub sign-in.");
+    } catch (err: any) {
+      setErrorMsg(err.message);
+    } finally {
+      setCheckingAuth(false);
     }
-
-    setOauthToken(null);
-    setGithubUsername(null);
-    setCheckingAuth(false);
-    setErrorMsg("Disconnected. Please connect again to fetch a fresh token.");
   };
 
-  const handleExport = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleExport = async (replaceContents: boolean) => {
     setErrorMsg(null);
+    setResult(null);
 
     const cleanRepo = repoName.trim();
-
     if (!cleanRepo) {
       setErrorMsg("Please provide a repository name.");
       return;
     }
-
-    if (!effectiveToken) {
+    if (!isAuthorized) {
       setErrorMsg("Please connect your GitHub account or enter a token.");
       return;
     }
 
+    setIsExporting(true);
     try {
-      setIsExporting(true);
+      const outdated = outdatedRoutines(present);
+      if (
+        outdated.length > 0 &&
+        !window.confirm(`These SQL routines use names that are not in the design, so they may fail when they run:\n\n${outdated.join("\n")}\n\nExport anyway?`)
+      ) {
+        return;
+      }
+      const check = present.customSql?.length ? await checkDatabase(present) : null;
+      if (check?.status === "refused") {
+        setErrorMsg(`PostgreSQL refuses this design, so it was not exported: ${check.error}`);
+        return;
+      }
 
-      const filesPayload = buildStudioFileMap(present, compiledFiles);
-
-      const lastUserMsg = [...(chatHistory || [])]
-        .reverse()
-        .find((m) => m.role === "user")?.content;
-
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-
-      const token = session?.access_token;
-
-      const res = await fetch("/api/v1/export/github", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
+      const exported = await callApi<ExportResult>("/api/v1/export/github", {
+        body: {
+          projectId,
+          projectName,
           repoName: cleanRepo,
-          files: filesPayload,
-          token: effectiveToken,
           isPrivate,
+          ir: exportedDesign(present),
+          customFiles: Object.fromEntries(
+            Object.entries(customFiles).filter(([path]) => isEditableFile(path))
+          ),
+          token: usesPat ? manualToken.trim() : undefined,
           commitMessage: commitMessage.trim() || undefined,
-          recentPrompt: lastUserMsg,
-        }),
+          replaceContents,
+        },
       });
 
-      const data = await res.json().catch(() => ({}));
-
-      if (!res.ok) {
-        throw new Error(
-          data.error || `GitHub export failed (${res.status})`
-        );
-      }
-
-      if (data.url) {
-        setExportedRepoUrl(data.url);
-      }
-
-      if (data.commitMessage) {
-        showToast(`Pushed: "${data.commitMessage}"`);
-      } else {
-        showToast(
-          exportedRepoUrl
-            ? `Pushed commit to ${cleanRepo}!`
-            : `Created & pushed to ${cleanRepo}!`
-        );
-      }
-
+      setRepoToReplace(null);
+      setExportedRepoUrl(exported.url);
       setCommitMessage("");
-      onClose();
-    } catch (err: any) {
-      setErrorMsg(err.message || "Failed to push to GitHub");
+      showToast(
+        exported.commitMessage
+          ? `Pushed: "${exported.commitMessage.split("\n")[0]}"`
+          : "GitHub is already up to date."
+      );
+      if (exported.migrationWarnings.length + exported.keptFiles.length > 0) setResult(exported);
+      else onClose();
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "REPO_EXISTS") {
+        setRepoToReplace((error.details as { repository: string }).repository);
+      } else {
+        setErrorMsg(error instanceof Error ? error.message : "Failed to push to GitHub");
+      }
     } finally {
       setIsExporting(false);
     }
@@ -323,7 +303,12 @@ export function GitHubExportModal({
           </div>
         </div>
 
-        <form onSubmit={handleExport} className="p-5">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void handleExport(false);
+          }}
+          className="p-5">
           <div className="space-y-[18px]">
             {/* Connection */}
             <section>
@@ -332,7 +317,7 @@ export function GitHubExportModal({
                   Authentication
                 </label>
 
-                {oauthToken && !useManualOverride && !checkingAuth && (
+                {isConnected && !useManualOverride && !checkingAuth && (
                   <span className="text-[10px] font-mono text-[#555762]">
                     OAuth
                   </span>
@@ -354,7 +339,7 @@ export function GitHubExportModal({
                     Checking GitHub connection…
                   </span>
                 </div>
-              ) : oauthToken && !useManualOverride ? (
+              ) : isConnected && !useManualOverride ? (
                 <div
                   className="
                     rounded-xl
@@ -417,18 +402,18 @@ export function GitHubExportModal({
                   <div className="mb-3 flex items-center justify-between gap-3">
                     <div>
                       <p className="text-[11.5px] font-medium text-[#c9cad1]">
-                        {oauthToken
+                        {isConnected
                           ? "Using a custom access token"
                           : "GitHub account not connected"}
                       </p>
                       <p className="mt-0.5 text-[9.5px] text-[#656774]">
-                        {oauthToken
+                        {isConnected
                           ? "Your PAT will be used for this export"
                           : "Connect GitHub or provide a personal token"}
                       </p>
                     </div>
 
-                    {oauthToken ? (
+                    {isConnected ? (
                       <button
                         type="button"
                         onClick={() => setUseManualOverride(false)}
@@ -450,6 +435,8 @@ export function GitHubExportModal({
                       <button
                         type="button"
                         onClick={handleConnectGitHub}
+                        disabled={!canConnect}
+                        title={canConnect ? undefined : "GitHub sign-in is not set up on this server. Use a personal access token."}
                         className="
                           flex shrink-0 items-center gap-1.5
                           rounded-lg
@@ -618,7 +605,10 @@ export function GitHubExportModal({
                 <input
                   type="text"
                   value={repoName}
-                  onChange={(e) => setRepoName(e.target.value)}
+                  onChange={(e) => {
+                    setRepoName(e.target.value);
+                    setRepoToReplace(null);
+                  }}
                   placeholder="my-archeon-backend"
                   required
                   className="
@@ -704,9 +694,47 @@ export function GitHubExportModal({
                     strokeWidth="1.2"
                   />
                 </svg>
-                Leave empty to generate a conventional commit automatically.
+                Leave empty to describe the design changes automatically.
               </p>
             </section>
+
+            {repoToReplace && (
+              <div role="alert" className="rounded-xl border border-[#e0708f]/25 bg-[#e0708f]/[0.055] p-3 text-[11.5px] leading-[1.6] text-[#d9b3bd]">
+                <p>
+                  <strong className="text-[#e8e8ee]">{repoToReplace}</strong> already exists and holds files this
+                  project did not create. Use another name, or replace everything in it. Its Git history stays.
+                </p>
+                <button
+                  type="button"
+                  disabled={isExporting}
+                  onClick={() => void handleExport(true)}
+                  className="mt-2 rounded-lg border border-[#e0708f]/40 px-2.5 py-1.5 font-medium text-[#e0708f] transition-colors hover:bg-[#e0708f]/10 disabled:opacity-50 cursor-pointer"
+                >
+                  Replace all files in {repoToReplace}
+                </button>
+              </div>
+            )}
+
+            {result && (
+              <div role="status" className="rounded-xl border border-[#e08a3c]/25 bg-[#e08a3c]/[0.055] p-3 text-[11.5px] leading-[1.6] text-[#cfc3b4]">
+                {result.migrationWarnings.length > 0 && (
+                  <>
+                    <p className="font-medium text-[#e8e8ee]">Pushed. Check this before running the new migration:</p>
+                    <ul className="mt-1 list-disc pl-4">
+                      {result.migrationWarnings.map((warning) => <li key={warning}>{warning}</li>)}
+                    </ul>
+                  </>
+                )}
+                {result.keptFiles.length > 0 && (
+                  <>
+                    <p className="mt-1 font-medium text-[#e8e8ee]">Changed on GitHub, so GitHub&apos;s version stayed:</p>
+                    <ul className="mt-1 list-disc pl-4 font-mono">
+                      {result.keptFiles.map((path) => <li key={path}>{path}</li>)}
+                    </ul>
+                  </>
+                )}
+              </div>
+            )}
 
             {/* Error */}
             {errorMsg && (
@@ -778,7 +806,7 @@ export function GitHubExportModal({
 
               <button
                 type="submit"
-                disabled={isExporting || (!effectiveToken && !checkingAuth)}
+                disabled={isExporting || (!isAuthorized && !checkingAuth)}
                 className="
                   group relative
                   flex items-center gap-2

@@ -1,25 +1,18 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  webpack: (config, { isServer }) => {
-    // If Webpack is bundling for the browser (client-side)
+  // Loaded from node_modules at run time; bundling it is slow and breaks its file lookups.
+  serverExternalPackages: ['typescript'],
+  transpilePackages: ['@zero-dollar/compiler', '@zero-dollar/ir-core'],
+  webpack(config, { isServer, webpack }) {
     if (!isServer) {
-      config.resolve.fallback = {
-        ...config.resolve.fallback,
-        fs: false,
-        os: false,
-        path: false,
-        crypto: false,
-        module: false,
-        perf_hooks: false,
-        'source-map-support': false,
-      };
+      // PGlite, which checks SQL in the browser, names Node modules that it only uses in Node.
+      config.plugins.push(
+        new webpack.NormalModuleReplacementPlugin(/^node:/, (resource) => {
+          resource.request = resource.request.slice('node:'.length);
+        })
+      );
+      config.resolve.fallback = { ...config.resolve.fallback, fs: false, module: false, path: false, url: false, crypto: false, util: false, zlib: false };
     }
-    
-    // Suppress critical dependency warnings specifically from ts-morph
-    config.ignoreWarnings = [
-      { module: /node_modules\/@ts-morph/ }
-    ];
-
     return config;
   },
 };

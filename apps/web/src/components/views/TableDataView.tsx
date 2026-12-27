@@ -1,11 +1,12 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useArchitectureStore } from '../../store/architectureStore';
-import type { Entity, Field, CanonicalIR } from '@zero-dollar/ir-core';
-import { SeedEngine } from '../../lib/seedEngine';
+import { findRowIssues, type CanonicalIR, type Entity, type Field } from '@zero-dollar/ir-core';
+import { columnLinksOf } from '../../lib/columnLinks';
 
 const PG_DISPLAY_TYPES: Record<Field['type'], string> = {
   uuid: 'uuid',
   string: 'text',
+  integer: 'integer',
   number: 'numeric',
   boolean: 'boolean',
   datetime: 'timestamptz',
@@ -13,26 +14,11 @@ const PG_DISPLAY_TYPES: Record<Field['type'], string> = {
 };
 
 function getColumnSubtitle(field: Field, entity: Entity, ir: CanonicalIR): string {
-  const nameLower = field.name.toLowerCase();
-  let baseType = PG_DISPLAY_TYPES[field.type] || field.type;
-  if (
-    field.type === 'number' &&
-    (nameLower.includes('inventory') ||
-      nameLower.includes('count') ||
-      nameLower.includes('qty') ||
-      nameLower.includes('quantity'))
-  ) {
-    baseType = 'int4';
-  }
+  const baseType = PG_DISPLAY_TYPES[field.type];
+  const link = columnLinksOf(ir).find((l) => l.child === entity.name && l.childColumn === field.name);
+  if (link) return `${baseType} · FK → ${link.parent}.${link.parentColumn}`;
 
-  // Check Foreign Key FIRST so any PK wired as a target FK shows "FK -> Parent.field"
-  const fkRel = SeedEngine.resolveAllRelations(ir).find(
-    (r) => r.childEntity === entity.name && r.childFkField === field.name
-  );
-  if (fkRel) return `${baseType} · FK → ${fkRel.parentEntity}.${fkRel.parentPkField}`;
-
-  const isPk = field.isPrimaryKey ?? field.name === 'id';
-  if (isPk) return `${baseType} · PK`;
+  if (field.isPrimaryKey) return `${baseType} · PK`;
 
   return baseType;
 }
@@ -47,10 +33,10 @@ export function TableDataView({ entity, onJumpToGraph }: TableDataViewProps) {
     present,
     setActiveTableName,
     seedTableData,
-    addTableRow,
     updateTableRow,
     deleteTableRow,
     clearTableData,
+    repairTableRows,
   } = useArchitectureStore();
 
   const [editingCell, setEditingCell] = useState<{
@@ -60,14 +46,24 @@ export function TableDataView({ entity, onJumpToGraph }: TableDataViewProps) {
 
   const rows = entity.seedData || [];
 
-  const handleAddRowClick = () => {
-    addTableRow(entity.name);
-    const firstNonPkField =
-      entity.fields.find((f) => !(f.isPrimaryKey || f.name === 'id'))?.name ||
-      entity.fields[0]?.name;
-    if (firstNonPkField) {
-      setEditingCell({ rowIndex: rows.length, fieldName: firstNonPkField });
+  const [draft, setDraft] = useState('');
+  const issues = useMemo(
+    () => findRowIssues(present).filter((issue) => issue.table === entity.name),
+    [present, entity.name]
+  );
+  const invalidRows = new Set(issues.map((issue) => issue.row)).size;
+
+  const startEditing = (rowIndex: number, fieldName: string, text: string) => {
+    setDraft(text);
+    setEditingCell({ rowIndex, fieldName });
+  };
+
+  /** Saves once editing ends. A refused value is explained in a toast and the old one stays. */
+  const finishEditing = (save: boolean, original: string) => {
+    if (editingCell && save && draft !== original) {
+      updateTableRow(entity.name, editingCell.rowIndex, editingCell.fieldName, draft);
     }
+    setEditingCell(null);
   };
 
   return (
@@ -131,7 +127,7 @@ export function TableDataView({ entity, onJumpToGraph }: TableDataViewProps) {
         {/* + Add row */}
         <button
           type="button"
-          onClick={handleAddRowClick}
+          onClick={() => seedTableData(entity.name, 1)}
           className="px-3.5 py-2 rounded-[8px] border border-white/[0.09] bg-[#14161d] hover:bg-white/[0.07] text-[12.5px] flex items-center gap-2 cursor-pointer transition-colors"
         >
           <svg
@@ -164,6 +160,22 @@ export function TableDataView({ entity, onJumpToGraph }: TableDataViewProps) {
           Clear data
         </button>
       </div>
+
+      {invalidRows > 0 && (
+        <div role="status" className="px-5 py-2.5 border-b border-[#e08a3c]/25 bg-[#e08a3c]/[0.08] flex items-center gap-3 text-[12px]">
+          <span className="text-[#e8e8ee]">
+            {invalidRows} {invalidRows === 1 ? 'row does' : 'rows do'} not fit the current schema. Row{' '}
+            {issues[0].row + 1}: {issues[0].message}
+          </span>
+          <button
+            type="button"
+            onClick={() => repairTableRows(entity.name)}
+            className="ml-auto flex-none px-2.5 py-1 rounded-lg bg-[#e08a3c] text-[#1a1206] font-semibold cursor-pointer"
+          >
+            Replace invalid values
+          </button>
+        </div>
+      )}
 
       {/* Table Body */}
       <div className="flex-1 overflow-auto p-4">
@@ -218,43 +230,36 @@ export function TableDataView({ entity, onJumpToGraph }: TableDataViewProps) {
                       const isEditing =
                         editingCell?.rowIndex === rowIdx &&
                         editingCell?.fieldName === field.name;
+                      const value = row[field.name];
                       const cellVal =
-                        row[field.name] !== undefined && row[field.name] !== null
-                          ? String(row[field.name])
-                          : '';
+                        value === undefined || value === null
+                          ? ''
+                          : typeof value === 'object'
+                            ? JSON.stringify(value)
+                            : String(value);
 
                       return (
                         <td
                           key={field.name}
-                          onClick={() =>
-                            setEditingCell({ rowIndex: rowIdx, fieldName: field.name })
-                          }
+                          onClick={() => !isEditing && startEditing(rowIdx, field.name, cellVal)}
                           className="py-2 px-4 cursor-text"
                         >
                           {isEditing ? (
                             <input
                               autoFocus
                               type="text"
-                              value={cellVal}
-                              onChange={(e) =>
-                                updateTableRow(
-                                  entity.name,
-                                  rowIdx,
-                                  field.name,
-                                  e.target.value
-                                )
-                              }
-                              onBlur={() => setEditingCell(null)}
+                              value={draft}
+                              onChange={(e) => setDraft(e.target.value)}
+                              onBlur={() => finishEditing(true, cellVal)}
                               onKeyDown={(e) => {
-                                if (e.key === 'Enter' || e.key === 'Escape') {
-                                  setEditingCell(null);
-                                }
+                                if (e.key === 'Enter') finishEditing(true, cellVal);
+                                if (e.key === 'Escape') finishEditing(false, cellVal);
                               }}
                               className="w-full max-w-[240px] bg-[#101219] border border-[#e08a3c]/70 rounded px-2.5 py-1.5 text-[#e8e8ee] text-[12.5px] font-mono outline-none"
                             />
                           ) : (
                             <span className="block min-h-[22px] py-1 text-[#e8e8ee] select-text">
-                              {cellVal}
+                              {value === null ? <span className="text-[#565766]">null</span> : cellVal}
                             </span>
                           )}
                         </td>

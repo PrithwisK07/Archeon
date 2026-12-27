@@ -1,9 +1,12 @@
-import { useState, useRef, useEffect, useMemo } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import Editor from '@monaco-editor/react';
-import { createBrowserClient } from '@supabase/ssr';
+import { stripSqlBodies } from '@zero-dollar/compiler';
+import { callApi } from '../../lib/api';
+import { exportedDesign } from '../../lib/exportedDesign';
+import { routineError } from '../../lib/sqlCheck/routines';
+import { insertAtCursor, setupMonaco, textAroundCursor } from '../../lib/monaco';
 import { useArchitectureStore } from '../../store/architectureStore';
 import type { CustomSqlSnippet } from '@zero-dollar/ir-core';
-import { useMonacoSetup } from '../../hooks/useMonacoSetup';
 import { InlineAiPrompt } from '../editor/InlineAiPrompt';
 
 export interface SqlRoutineViewProps {
@@ -11,8 +14,12 @@ export interface SqlRoutineViewProps {
   onJumpToTable: (tableName: string) => void;
 }
 
+/** `CREATE TRIGGER t AFTER INSERT OR UPDATE ON ...` -> `AFTER INSERT OR UPDATE`. */
+const triggerEvent = (sql: string) =>
+  /\bTRIGGER\s+\S+\s+((?:BEFORE|AFTER|INSTEAD\s+OF)\b[\s\S]*?)\s+ON\b/i.exec(stripSqlBodies(sql))?.[1].replace(/\s+/g, ' ');
+
 export function SqlRoutineView({ routine, onJumpToTable }: SqlRoutineViewProps) {
-  const { setActiveRoutineId, dispatchManualAction, showToast, present, addChatMessage } =
+  const { setActiveRoutineId, dispatch, showToast, present, addChatMessage } =
     useArchitectureStore();
   
   const [copied, setCopied] = useState(false);
@@ -25,12 +32,10 @@ export function SqlRoutineView({ routine, onJumpToTable }: SqlRoutineViewProps) 
   const [showAIPrompt, setShowAIPrompt] = useState(false);
   const [aiPromptText, setAiPromptText] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
+  const [isChecking, setIsChecking] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const editorRef = useRef<any>(null);
 
-  const supabase = useMemo(() => createBrowserClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY! 
-  ), []);
 
   // FIX: Track the latest editing state for the Monaco command closure
   const isEditingRef = useRef(isEditing);
@@ -38,11 +43,10 @@ export function SqlRoutineView({ routine, onJumpToTable }: SqlRoutineViewProps) 
     isEditingRef.current = isEditing;
   }, [isEditing]);
 
-  useMonacoSetup();
-
   useEffect(() => {
     setLocalName(routine.name);
     setLocalSql(routine.sql);
+    setSaveError(null);
     setIsEditing(false);
     setShowAIPrompt(false);
   }, [routine.id, routine.name, routine.sql]);
@@ -72,43 +76,12 @@ export function SqlRoutineView({ routine, onJumpToTable }: SqlRoutineViewProps) 
     setIsGenerating(true);
 
     try {
-      const { data: { session }} = await supabase.auth.getSession();
-      const token = session?.access_token;
-      
-      const response = await fetch('/api/v1/ai/inline', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({
-          prompt: `Targeting PostgreSQL routine '${routine.name}': ${aiPromptText}`,
-          currentFileContent: localSql,
-          schemaContext: present.entities,
-        }),
-      });
-
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error);
-
       const editor = editorRef.current;
-      const position = editor.getPosition() || { lineNumber: 1, column: 1 };
-
-      editor.executeEdits('ai-inline', [
-        {
-          range: {
-            startLineNumber: position.lineNumber,
-            startColumn: position.column,
-            endLineNumber: position.lineNumber,
-            endColumn: position.column,
-          },
-          text: data.code,
-          forceMoveMarkers: true,
-        },
-      ]);
-
-      const updatedSql = editor.getValue();
-      setLocalSql(updatedSql);
+      const { code } = await callApi<{ code: string }>('/api/v1/ai/inline', {
+        body: { ir: exportedDesign(present), prompt: aiPromptText, path: 'routine.sql', ...textAroundCursor(editor) },
+      });
+      insertAtCursor(editor, code);
+      setLocalSql(editor.getValue());
       setShowAIPrompt(false);
       
       addChatMessage({ role: 'user', content: `Edit SQL ${routine.name}: ${aiPromptText}` });
@@ -116,8 +89,8 @@ export function SqlRoutineView({ routine, onJumpToTable }: SqlRoutineViewProps) 
       
       setAiPromptText('');
       showToast('Inline SQL injected');
-    } catch (err) {
-      showToast('Failed to generate inline SQL snippet');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Failed to generate SQL.');
     } finally {
       setIsGenerating(false);
     }
@@ -134,56 +107,44 @@ export function SqlRoutineView({ routine, onJumpToTable }: SqlRoutineViewProps) 
     }
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
     const cleanName = localName.trim().replace(/[^a-zA-Z0-9_]/g, '_');
     if (!cleanName || !localSql.trim()) {
       showToast('Name and SQL code cannot be empty');
       return;
     }
 
-    const isDuplicate = present.customSql?.some(
-      (s) => s.name.toLowerCase() === cleanName.toLowerCase() && s.id !== routine.id
-    );
-    
-    if (isDuplicate) {
-      showToast(`A routine named "${cleanName}" already exists`);
-      return;
-    }
+    setIsChecking(true);
+    const error = await routineError(present, { ...routine, name: cleanName, sql: localSql }).finally(() => setIsChecking(false));
+    setSaveError(error);
+    if (error) return;
 
-    dispatchManualAction({
-      action: 'UPDATE_CUSTOM_SQL',
-      id: routine.id,
-      payload: { 
-        name: cleanName, 
-        sql: localSql 
-      },
-    });
-    
+    const saved = dispatch(
+      { action: 'UPDATE_CUSTOM_SQL', id: routine.id, payload: { name: cleanName, sql: localSql } },
+      'Saved changes.'
+    );
+    if (!saved) return;
     setIsEditing(false);
     setShowAIPrompt(false);
-    showToast('Saved changes');
   };
 
   const handleCancelEdit = () => {
     setLocalName(routine.name);
     setLocalSql(routine.sql);
+    setSaveError(null);
     setIsEditing(false);
     setShowAIPrompt(false);
   };
 
   const handleDelete = () => {
     if (confirm(`Are you sure you want to delete "${routine.name}"?`)) {
-      dispatchManualAction({
-        action: 'REMOVE_CUSTOM_SQL',
-        id: routine.id,
-      });
       setActiveRoutineId(null);
-      showToast('Routine deleted');
+      dispatch({ action: 'REMOVE_CUSTOM_SQL', id: routine.id }, 'Routine deleted.');
     }
   };
 
   return (
-    <div className="absolute inset-0 z-28 flex flex-col bg-[#0b0c10] px-[30px] py-[22px] select-none">
+    <div className="nokey absolute inset-0 z-28 flex flex-col bg-[#0b0c10] px-[30px] py-[22px] select-none">
       <div className="flex items-center gap-3 mb-4 flex-wrap">
         <button
           type="button"
@@ -242,10 +203,11 @@ export function SqlRoutineView({ routine, onJumpToTable }: SqlRoutineViewProps) 
             </button>
             <button
               type="button"
-              onClick={handleSave}
-              className="px-[13px] py-[7px] rounded-[7px] bg-[#8b7ff0] text-[#0b0c10] hover:brightness-110 font-semibold text-[13px] cursor-pointer transition-colors"
+              onClick={() => void handleSave()}
+              disabled={isChecking}
+              className="disabled:opacity-60 px-[13px] py-[7px] rounded-[7px] bg-[#8b7ff0] text-[#0b0c10] hover:brightness-110 font-semibold text-[13px] cursor-pointer transition-colors"
             >
-              Save Changes
+              {isChecking ? 'Checking on PostgreSQL…' : 'Save Changes'}
             </button>
           </div>
         ) : (
@@ -301,11 +263,17 @@ export function SqlRoutineView({ routine, onJumpToTable }: SqlRoutineViewProps) 
 
       <div className="flex gap-2 mb-3 flex-wrap">
         <span className="text-[11px] font-mono text-[#8a8b9a] bg-white/[0.045] border border-white/[0.09] px-2.5 py-[5px] rounded-lg">Language: plpgsql</span>
-        {routine.type === 'TRIGGER' && (
-          <span className="text-[11px] font-mono text-[#8a8b9a] bg-white/[0.045] border border-white/[0.09] px-2.5 py-[5px] rounded-lg">Event: AFTER UPDATE</span>
+        {routine.type === 'TRIGGER' && triggerEvent(routine.sql) && (
+          <span className="text-[11px] font-mono text-[#8a8b9a] bg-white/[0.045] border border-white/[0.09] px-2.5 py-[5px] rounded-lg">Event: {triggerEvent(routine.sql)}</span>
         )}
         <span className="text-[11px] font-mono text-[#8a8b9a] bg-white/[0.045] border border-white/[0.09] px-2.5 py-[5px] rounded-lg">Table: {routine.targetEntity || '—'}</span>
       </div>
+
+      {saveError && (
+        <div role="alert" className="mb-3.5 px-3.5 py-2.5 rounded-xl bg-[#e0708f]/[0.08] border border-[#e0708f]/25 text-[12px] leading-[1.5] text-[#e6a9b9] select-text">
+          {saveError}
+        </div>
+      )}
 
       {routine.prompt && !isEditing && (
         <div className="mb-3.5 px-3.5 py-2.5 rounded-xl bg-[#8b7ff0]/[0.08] border border-[#8b7ff0]/25 flex items-start gap-2.5">
@@ -332,6 +300,7 @@ export function SqlRoutineView({ routine, onJumpToTable }: SqlRoutineViewProps) 
           language="sql"
           theme="nexus-dark"
           value={isEditing ? localSql : routine.sql}
+          beforeMount={setupMonaco}
           onMount={handleEditorDidMount}
           onChange={(val) => {
             if (isEditing) setLocalSql(val || '');

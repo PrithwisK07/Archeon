@@ -1,6 +1,13 @@
 import { useState } from 'react';
+import { slugName, uniqueName } from '@zero-dollar/ir-core';
+import { callApi } from '../../lib/api';
+import { exportedDesign } from '../../lib/exportedDesign';
+import { routineError } from '../../lib/sqlCheck/routines';
 import { useArchitectureStore } from '../../store/architectureStore';
 import type { CustomSqlSnippet } from '@zero-dollar/ir-core';
+
+const MAX_ATTEMPTS = 3;
+const PREFIXES = { TRIGGER: 'trg', FUNCTION: 'fn', STORED_PROCEDURE: 'sp' };
 
 export interface SqlModalState {
   isOpen: boolean;
@@ -21,14 +28,14 @@ export function SqlGeneratorModal({
 }: SqlGeneratorModalProps) {
   const {
     present: currentIR,
-    dispatchManualAction,
+    dispatch,
     addChatMessage,
     setActiveRoutineId,
-    showToast,
   } = useArchitectureStore();
 
   const [sqlPrompt, setSqlPrompt] = useState('');
   const [isGeneratingSql, setIsGeneratingSql] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   if (!modalState?.isOpen) return null;
 
@@ -37,61 +44,53 @@ export function SqlGeneratorModal({
   );
 
   const handleGenerateSql = async () => {
-    if (!sqlPrompt.trim()) return;
+    const { routineType: type, entityName } = modalState;
+    if (!sqlPrompt.trim() || type === 'RAW_MIGRATION') return;
     setIsGeneratingSql(true);
+    setError(null);
 
     try {
-      const targetEntity = currentIR.entities.find((e) => e.name === modalState.entityName);
+      const name = uniqueName(
+        `${PREFIXES[type]}_${slugName(entityName || 'schema')}`,
+        (currentIR.customSql ?? []).map((s) => s.name)
+      );
+      const routine: CustomSqlSnippet = {
+        id: crypto.randomUUID(),
+        name,
+        targetEntity: entityName || undefined,
+        type,
+        sql: '',
+        prompt: sqlPrompt.trim(),
+      };
+      // PostgreSQL has the last word. Its error goes back to the AI, which may try twice more.
+      let problem: string | null = null;
+      for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+        const { sql } = await callApi<{ sql: string }>('/api/v1/ai/sql', {
+          body: {
+            ir: exportedDesign(currentIR),
+            type,
+            name,
+            targetEntity: routine.targetEntity,
+            prompt: routine.prompt,
+            refused: problem ? { sql: routine.sql, error: problem.slice(0, 2000) } : undefined,
+          },
+        });
+        routine.sql = sql;
+        problem = await routineError(currentIR, routine);
+        if (!problem) break;
+      }
+      if (problem) {
+        setError(`The AI could not write SQL that works. ${problem}`);
+        return;
+      }
 
-      const response = await fetch('/api/v1/ai/sql', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: 'Bearer development-token',
-        },
-        body: JSON.stringify({
-          prompt: `[${modalState.routineType}] ${sqlPrompt}`,
-          targetEntitySchema: targetEntity,
-        }),
-      });
-
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'Failed to generate SQL');
-
-      const prefix =
-        modalState.routineType === 'TRIGGER'
-          ? 'trg'
-          : modalState.routineType === 'STORED_PROCEDURE'
-          ? 'sp'
-          : 'fn';
-      const baseSlug = (modalState.entityName || 'schema').toLowerCase();
-      const newId = crypto.randomUUID();
-
-      dispatchManualAction({
-        action: 'ADD_CUSTOM_SQL',
-        payload: {
-          id: newId,
-          name: `${prefix}_${baseSlug}_${(currentIR.customSql?.length || 0) + 1}`,
-          targetEntity: modalState.entityName || undefined,
-          type: modalState.routineType,
-          sql: data.sql,
-          prompt: sqlPrompt,
-        },
-      });
-
-      addChatMessage({
-        role: 'ai',
-        content: `Generated ${modalState.routineType.toLowerCase()} on ${
-          modalState.entityName || 'database'
-        }.`,
-      });
+      if (!dispatch({ action: 'ADD_CUSTOM_SQL', payload: routine }, 'SQL routine created.')) return;
+      addChatMessage({ role: 'ai', content: `Created ${type.toLowerCase().replace('_', ' ')} \`${name}\`.` });
       setSqlPrompt('');
       onClose();
-      setActiveRoutineId(newId);
-      showToast('SQL routine generated');
-    } catch (err: any) {
-      console.error('SQL Generation Failed:', err);
-      showToast(`Failed to generate SQL: ${err.message}`);
+      setActiveRoutineId(routine.id);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Failed to generate SQL.');
     } finally {
       setIsGeneratingSql(false);
     }
@@ -198,6 +197,12 @@ export function SqlGeneratorModal({
             />
           </div>
 
+          {error && (
+            <p role="alert" className="rounded-lg border border-[#e0708f]/25 bg-[#e0708f]/[0.08] p-2.5 text-[12px] leading-[1.5] text-[#e6a9b9] select-text">
+              {error}
+            </p>
+          )}
+
           <div className="flex justify-end gap-2">
             <button
               type="button"
@@ -212,7 +217,7 @@ export function SqlGeneratorModal({
               disabled={!sqlPrompt.trim() || isGeneratingSql}
               className="px-4 py-2 rounded-[7px] text-[12.5px] font-semibold text-[#1a1206] bg-gradient-to-br from-[#e08a3c] to-[#c9692a] disabled:opacity-50 cursor-pointer"
             >
-              {isGeneratingSql ? 'Generating PL/pgSQL…' : 'Generate Routine'}
+              {isGeneratingSql ? 'Writing and testing…' : 'Generate Routine'}
             </button>
           </div>
         </div>
